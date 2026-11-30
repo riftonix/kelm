@@ -4,6 +4,8 @@
 
 {{ define "custom.deployment" }}
 spec:
+  strategy:
+    type: Recreate
   template:
     spec:
       containers:
@@ -18,10 +20,14 @@ image: "{{ $values.image.registry }}/{{ $values.image.repository }}:{{ $values.i
 command: {{ toYaml ($values.microservice.command | default list) | nindent 2 }}
 env:
   {{- include "global.envs" (list $top $values) | nindent 2 }}
-  - name: ZARF_ENABLED
-    value: {{ $values.zarf.enabled | quote }}
-  - name: ZARF_NAMESPACE
-    value: {{ $values.zarf.namespace | quote }}
+  - name: HOOKS_ENABLED
+    value: {{ $values.hooks.enabled | quote }}
+  - name: HOOKS_SERVICE_ACCOUNT_NAME
+    value: {{ $values.hooks.serviceAccountName | quote }}
+  - name: HOOKS_RETRIES
+    value: {{ $values.hooks.retries | quote }}
+  - name: HOOKS_ACTIVE_DEADLINE_SECONDS
+    value: {{ $values.hooks.activeDeadlineSeconds | quote }}
   - name: RETRY_DELAY
     value: {{ $values.retryDelay | quote }}
   - name: WATCH_RETRY_DELAY

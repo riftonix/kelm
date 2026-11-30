@@ -8,7 +8,7 @@
 - **Namespace group support (enviroments):** Easily manage ttl, when your app need more than 1 namespace
 - **Webooks support:** No constant polling, kelm reacts only to webhooks
 - **Kubernetes Native:** Integrates with Kubernetes using standard labels and annotations.
-- **Zarf integration** *(experimental):* Automatically removes [Zarf](https://github.com/zarf-dev/zarf) packages when their namespaces' TTL expires.
+- **Removal hooks** *(experimental):* Run deployment-defined Kubernetes Jobs before and after environment removal.
 
 ## Getting Started
 
@@ -36,14 +36,13 @@ Run the operator (requires access to your kubeconfig):
 
 ### Deploy with Helm
 
-A sample Helm chart is provided in `test/helm/`. To deploy managed namespaces and the operator:
+Install the controller chart from the repository root:
 
 ```sh
-cd test/helm
-helm install kelm .
+helm install kelm ./helm
 ```
 
-You can customize the namespaces and their policies in `values.yaml`.
+See the [Helm deployment guide](docs/how-to/deploy-with-helm.md) for hooks and migration configuration.
 
 ## Namespace Configuration
 
@@ -70,57 +69,67 @@ namespaces:
 - **kelm.riftonix.io/ttl.notificationFactors:** [Currently not supported] When to send notifications before deletion (as fractions of TTL).
 - **kelm.riftonix.io/updateTimestamp:** Set your creation/update time. In this way, you can extend the lifespan of the environment.
 
-## Zarf Integration *(experimental)*
+## Removal Hooks *(experimental)*
 
-Kelm can automatically remove [Zarf](https://github.com/zarf-dev/zarf) packages when their namespaces' TTL expires, instead of force-deleting namespaces directly.
+Kelm can run deployment-defined commands as Kubernetes Jobs before and after removing an expired environment. The commands and image references are saved in namespace annotations at deployment time; Kelm does not interpret their purpose or substitute variables.
 
-> **This feature is experimental.** The API and behavior may change in future releases.
->
-> For most use cases, the native namespace deletion (without Zarf integration) is recommended. Enable Zarf integration only if your environments are deployed as Zarf packages and require a clean package-level teardown.
+> **This feature is experimental.** The annotation contract and behavior may change in future releases. Hooks are disabled by default.
 
-### How it works
+### Enable Hooks
 
-Kelm detects Zarf-managed namespaces by the `zarf.dev/agent: enabled` label. When TTL expires, it calls `packager.Remove` via the Zarf Go API to cleanly remove the entire package, then attempts to prune unused images from the Zarf internal registry.
-
-### Enabling
+Create a dedicated runner ServiceAccount in the `kelm` namespace, grant it the permissions required by the hook commands, then enable hooks:
 
 ```sh
-helm install kelm ./helm --set zarf.enabled=true
+helm install kelm ./helm \
+  --set hooks.enabled=true \
+  --set hooks.serviceAccountName=zarf-cleanup
 ```
 
-### Namespace requirements
-
-Zarf-managed namespaces must have the following in addition to the standard kelm labels and annotations:
-
-| Label / Annotation | Description |
-|---|---|
-| `zarf.dev/agent: "enabled"` | label - marks the namespace as Zarf-managed |
-| `zarf.dev/package.name` | annotation - Zarf package name used for removal |
+The runner must be different from the controller ServiceAccount. Only trusted deployment identities may be allowed to create managed namespaces or change `kelm.riftonix.io/hooks.pre` and `kelm.riftonix.io/hooks.post`: these annotations can execute container images and commands with the runner's permissions. Use cluster RBAC and admission policy to restrict writes.
 
 ### Configuration
 
 | Value | Env var | Default | Description |
 |---|---|---|---|
-| `zarf.enabled` | `ZARF_ENABLED` | `false` | Enable Zarf integration |
-| `zarf.namespace` | `ZARF_NAMESPACE` | `zarf` | Namespace with Zarf package state secrets |
-| `retryDelay` | `RETRY_DELAY` | `1h` | Retry interval after a failed deletion |
-| `watchRetryDelay` | `WATCH_RETRY_DELAY` | `10s` | Delay before reconnecting a closed namespace watch |
-| `resyncInterval` | `RESYNC_INTERVAL` | `5m` | Interval for periodic managed namespace resync |
+| `hooks.enabled` | `HOOKS_ENABLED` | `false` | Enable experimental Job hooks. An annotated environment is not deleted while hooks are disabled. |
+| `hooks.serviceAccountName` | `HOOKS_SERVICE_ACCOUNT_NAME` | `""` | Existing runner ServiceAccount in `kelm`. Required when hooks are enabled. |
+| `hooks.retries` | `HOOKS_RETRIES` | `3` | Kubernetes Job retry budget for each step. |
+| `hooks.activeDeadlineSeconds` | `HOOKS_ACTIVE_DEADLINE_SECONDS` | `1800` | Deadline for the whole Job, including retries. |
+| `retryDelay` | `RETRY_DELAY` | `1h` | Retry interval after a failed namespace deletion. |
+| `watchRetryDelay` | `WATCH_RETRY_DELAY` | `10s` | Delay before reconnecting a closed namespace watch. |
+| `resyncInterval` | `RESYNC_INTERVAL` | `5m` | Interval for periodic managed namespace resync. |
 
-### Known limitations
+Pre-removal steps run in declaration order, followed by the existing namespace deletion path. Post-removal steps run only after all target namespaces are gone. A failed or uncertain step skips the rest of its phase; pre-removal failure does not prevent namespace deletion. Independent environment groups can run hooks concurrently.
 
-- Image pruning (`zarf tools registry prune`) does not yet have a public Go API in Zarf. Until it is available, kelm logs a warning and skips pruning. Track: [zarf-dev/zarf](https://github.com/zarf-dev/zarf).
+Hook progress is kept only in memory. A deletion retry or controller restart can repeat pre-removal hooks. Pending post-removal hooks are lost after restart, and can also be lost when resync rebuilds a partially deleted group whose remaining namespaces no longer declare them. Hook commands must tolerate repetition and must not rely on pending post-removal execution.
+
+See [Removal Hooks](docs/explanation/removal-hooks.md) for diagnostics, failure behavior, name-reuse risks, and the full contract.
+
+### Migrating to 0.2.0
+
+Kelm 0.2.0 removes built-in Zarf cleanup, its configuration, and its RBAC. In-place `helm upgrade` from a previous operator release is unsupported. The old Zarf-enabled ClusterRoleBinding also has an immutable `roleRef`.
+
+1. Finish any cleanup that requires the old operator, then uninstall it without deleting managed environment namespaces:
+
+   ```sh
+   helm uninstall kelm
+   ```
+
+2. Before starting 0.2.0, add hook annotations to existing environments that still need cleanup. To preserve Zarf package removal, save the package-specific `zarf package remove` command as a pre-removal step and any required registry pruning as a post-removal step. Use the concrete Zarf image and arguments matching each deployment, and configure a suitable runner. Follow the [namespace hook example](docs/how-to/configure-managed-namespaces.md#configure-removal-hooks).
+3. Install Kelm 0.2.0 as a new release with the required hook settings.
+
+Existing Zarf labels and annotations are not removal instructions for 0.2.0. Environments without hook annotations receive ordinary namespace deletion without package removal or registry pruning.
 
 ## How It Works
 
 1. The operator watches for namespaces labeled as managed.
-2. For each namespace group (enviroment), it starts a countdown based on the TTL.
-3. When TTL expires, the enviroment is force-deleted.
+2. For each namespace group (environment), it starts a countdown from the later of the group's latest creation and update timestamps plus the maximum removal TTL.
+3. When TTL expires, Kelm runs any enabled pre-removal Jobs, force-deletes the target namespaces, and runs post-removal Jobs after all targets are gone.
 4. The operator continuously watches for changes and recalculates timers as needed.
 
 ## Development
 
-Dependencies are managed with Go modules. See [`go.mod`](go.mod:1) for details.
+Dependencies are managed with Go modules. See [`go.mod`](go.mod) for details.
 
 Run tests with:
 

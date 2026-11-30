@@ -1,13 +1,10 @@
 package kelm
 
 import (
-	"context"
 	"testing"
 
-	core "k8s.io/api/core/v1"
-	kerrors "k8s.io/apimachinery/pkg/api/errors"
-	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // Temp empty tests. It's too hard to create unit tests for these functions
@@ -19,35 +16,19 @@ func TestWatchDummy(t *testing.T) {
 	// Always success
 }
 
-func TestGetZarfNamespace(t *testing.T) {
-	t.Run("default", func(t *testing.T) {
-		t.Setenv("ZARF_NAMESPACE", "")
-		if got := getZarfNamespace(); got != "zarf" {
-			t.Errorf("Expected default zarf namespace, got %q", got)
-		}
-	})
+func TestMakeDeleteCallbackUsesOrdinaryNamespaceDeletion(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	env := Env{Name: "legacy", Namespaces: []string{"legacy-ns"}}
+	var countdowns []CountdownCancel
 
-	t.Run("from env", func(t *testing.T) {
-		t.Setenv("ZARF_NAMESPACE", "custom-zarf")
-		if got := getZarfNamespace(); got != "custom-zarf" {
-			t.Errorf("Expected custom zarf namespace, got %q", got)
-		}
-	})
-}
+	makeDeleteCallback(client, &countdowns, env)(env.Namespaces)
 
-func TestDeleteZarfPackageSecret(t *testing.T) {
-	t.Setenv("ZARF_NAMESPACE", "custom-zarf")
-	client := fake.NewSimpleClientset(&core.Secret{
-		ObjectMeta: meta.ObjectMeta{
-			Name:      "test-package",
-			Namespace: "custom-zarf",
-		},
-	})
-
-	deleteZarfPackageSecret(client, "test-package")
-
-	_, err := client.CoreV1().Secrets("custom-zarf").Get(context.Background(), "test-package", meta.GetOptions{})
-	if !kerrors.IsNotFound(err) {
-		t.Fatalf("Expected zarf package secret to be deleted, got %v", err)
+	actions := client.Actions()
+	if len(actions) != 1 {
+		t.Fatalf("Expected only one namespace deletion, got %+v", actions)
+	}
+	deleteAction, ok := actions[0].(k8stesting.DeleteAction)
+	if !ok || deleteAction.GetName() != "legacy-ns" || actions[0].GetResource().Resource != "namespaces" {
+		t.Errorf("Expected an ordinary namespace deletion, got %+v", actions[0])
 	}
 }

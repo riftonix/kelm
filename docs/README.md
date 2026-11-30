@@ -10,7 +10,7 @@ If you are new to Kelm, read the docs in this order:
 2. [Configure Managed Namespaces](how-to/configure-managed-namespaces.md) - define TTL, environment grouping, and lifetime extension.
 3. [Labels and Annotations](reference/labels-and-annotations.md) - check the exact namespace contract.
 4. [Architecture](explanation/architecture.md) - understand watches, resync, grouping, and deletion behavior.
-5. [Zarf Integration](explanation/zarf-integration.md) - read this only if your environments are deployed as Zarf packages.
+5. [Removal Hooks](explanation/removal-hooks.md) - understand the experimental Job contract, failure behavior, and migration from built-in Zarf cleanup.
 
 ## Documentation Sections
 
