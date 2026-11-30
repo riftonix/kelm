@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"kelm/internal/pkg/k8s"
-	"kelm/internal/pkg/zarf"
 
 	"github.com/sirupsen/logrus"
 	core "k8s.io/api/core/v1"
@@ -30,6 +29,8 @@ type CountdownCancel struct {
 var deletingNamespaces = make(map[string]struct{})
 var deletingNamespacesMu sync.RWMutex
 var countdownsMu sync.Mutex
+var activeRemovals = make(map[string]struct{})
+var activeRemovalsMu sync.Mutex
 
 func getRetryDelay() time.Duration {
 	return getDurationEnv("RETRY_DELAY", time.Hour)
@@ -41,14 +42,6 @@ func getWatchRetryDelay() time.Duration {
 
 func getResyncInterval() time.Duration {
 	return getDurationEnv("RESYNC_INTERVAL", 5*time.Minute)
-}
-
-func getZarfNamespace() string {
-	namespace := os.Getenv("ZARF_NAMESPACE")
-	if namespace == "" {
-		return "zarf"
-	}
-	return namespace
 }
 
 func getDurationEnv(name string, fallback time.Duration) time.Duration {
@@ -89,11 +82,10 @@ func Init() {
 	}
 	logrus.Info("Operator launched")
 	logrus.Infof("Ignoring namespaces: %s", ignoredNamespaces)
-	logrus.Infof("Zarf integration enabled: %v", isZarfEnabled())
+	logrus.Infof("Hooks enabled: %v", os.Getenv("HOOKS_ENABLED") == "true")
 	logrus.Infof("Retry delay: %v", getRetryDelay())
 	logrus.Infof("Watch retry delay: %v", getWatchRetryDelay())
 	logrus.Infof("Resync interval: %v", getResyncInterval())
-	logrus.Infof("Zarf namespace: %s", getZarfNamespace())
 	envs, err := getEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
 	if err != nil {
 		logrus.Errorf("Failed to get namespaces: %v", err)
@@ -107,11 +99,11 @@ func Init() {
 	select {}
 }
 
-func Watch(client *kubernetes.Clientset, countdowns *[]CountdownCancel) {
+func Watch(client kubernetes.Interface, countdowns *[]CountdownCancel) {
 	WatchWithContext(context.Background(), client, countdowns)
 }
 
-func WatchWithContext(ctx context.Context, client *kubernetes.Clientset, countdowns *[]CountdownCancel) {
+func WatchWithContext(ctx context.Context, client kubernetes.Interface, countdowns *[]CountdownCancel) {
 	resyncTicker := time.NewTicker(getResyncInterval())
 	defer resyncTicker.Stop()
 
@@ -154,7 +146,7 @@ func WatchWithContext(ctx context.Context, client *kubernetes.Clientset, countdo
 	}
 }
 
-func handleNamespaceEvent(client *kubernetes.Clientset, countdowns *[]CountdownCancel, event watch.Event) {
+func handleNamespaceEvent(client kubernetes.Interface, countdowns *[]CountdownCancel, event watch.Event) {
 	ns, ok := event.Object.(*core.Namespace)
 	if !ok {
 		logrus.Warnf("Unexpected object type in watch event %s", event.Type)
@@ -202,7 +194,7 @@ func waitForWatchRetry(ctx context.Context) {
 	}
 }
 
-func resyncCountdowns(client *kubernetes.Clientset, countdowns *[]CountdownCancel) {
+func resyncCountdowns(client kubernetes.Interface, countdowns *[]CountdownCancel) {
 	logrus.Debug("Resyncing namespace countdowns")
 	envs, err := getEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
 	if err != nil {
@@ -216,7 +208,7 @@ func resyncCountdowns(client *kubernetes.Clientset, countdowns *[]CountdownCance
 }
 
 // startCountdown registers and launches a deletion countdown for the given env.
-func startCountdown(client *kubernetes.Clientset, countdowns *[]CountdownCancel, env Env, ttlSeconds int) {
+func startCountdown(client kubernetes.Interface, countdowns *[]CountdownCancel, env Env, ttlSeconds int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	countdownsMu.Lock()
 	*countdowns = append(*countdowns, CountdownCancel{
@@ -255,8 +247,28 @@ func cancelAllCountdowns(countdowns *[]CountdownCancel) {
 
 // makeDeleteCallback builds the deletion callback for an env.
 // Namespace deletion failures are retried after RETRY_DELAY.
-func makeDeleteCallback(client *kubernetes.Clientset, countdowns *[]CountdownCancel, env Env) DeleteNamespacesCallback {
+func makeDeleteCallback(client kubernetes.Interface, countdowns *[]CountdownCancel, env Env) DeleteNamespacesCallback {
 	return func(namespaces []string) {
+		if !beginEnvironmentRemoval(env.Name) {
+			logrus.Debugf("Removal for env %q is already running", env.Name)
+			return
+		}
+		defer endEnvironmentRemoval(env.Name)
+
+		var config hooksConfig
+		if env.Hooks != nil {
+			var err error
+			config, err = getHooksConfig()
+			if err != nil {
+				logrus.Errorf("Cannot remove env %q: invalid hooks configuration: %v", env.Name, err)
+				return
+			}
+			if !config.Enabled {
+				logrus.Errorf("Cannot remove env %q: hooks are disabled", env.Name)
+				return
+			}
+		}
+
 		for _, ns := range namespaces {
 			markNamespaceDeleting(ns)
 		}
@@ -266,40 +278,34 @@ func makeDeleteCallback(client *kubernetes.Clientset, countdowns *[]CountdownCan
 			}
 		}()
 
-		if env.IsZarf {
-			if err := zarf.RemovePackage(context.Background(), env.ZarfPackageName); err != nil {
-				if kerrors.IsNotFound(err) {
-					logrus.Warnf("Zarf package %q is not found in cluster, assuming it already removed", env.ZarfPackageName)
-				} else {
-					logrus.Errorf("Failed to remove zarf package %q: %v", env.ZarfPackageName, err)
-					deleteZarfPackageSecret(client, env.ZarfPackageName)
-				}
-			}
-			if err := zarf.PruneImages(context.Background()); err != nil {
-				logrus.Errorf("Failed to prune zarf registry images: %v", err)
-			}
+		if env.Hooks != nil {
+			runHookPhase(client, env.Name, "pre", env.Hooks.Pre, config)
 		}
-
 		results := k8s.ForceDeleteNamespaces(client, namespaces, time.Minute, 5*time.Second)
 		if hasFailedDeletions(results) {
 			scheduleRetry(client, countdowns, env)
 			return
 		}
+		if env.Hooks != nil {
+			runHookPhase(client, env.Name, "post", env.Hooks.Post, config)
+		}
 	}
 }
 
-func deleteZarfPackageSecret(client kubernetes.Interface, packageName string) {
-	namespace := getZarfNamespace()
-	err := client.CoreV1().Secrets(namespace).Delete(context.Background(), packageName, meta.DeleteOptions{})
-	if err == nil {
-		logrus.Infof("Deleted zarf package secret %q in namespace %q", packageName, namespace)
-		return
+func beginEnvironmentRemoval(envName string) bool {
+	activeRemovalsMu.Lock()
+	defer activeRemovalsMu.Unlock()
+	if _, active := activeRemovals[envName]; active {
+		return false
 	}
-	if kerrors.IsNotFound(err) {
-		logrus.Warnf("Zarf package secret %q in namespace %q was not found", packageName, namespace)
-		return
-	}
-	logrus.Errorf("Failed to delete zarf package secret %q in namespace %q: %v", packageName, namespace, err)
+	activeRemovals[envName] = struct{}{}
+	return true
+}
+
+func endEnvironmentRemoval(envName string) {
+	activeRemovalsMu.Lock()
+	defer activeRemovalsMu.Unlock()
+	delete(activeRemovals, envName)
 }
 
 func markNamespaceDeleting(namespace string) {
@@ -321,7 +327,7 @@ func isNamespaceDeleting(namespace string) bool {
 	return exists
 }
 
-func scheduleRetry(client *kubernetes.Clientset, countdowns *[]CountdownCancel, env Env) {
+func scheduleRetry(client kubernetes.Interface, countdowns *[]CountdownCancel, env Env) {
 	delay := getRetryDelay()
 	logrus.Infof("Scheduling retry deletion for env '%s' in %v", env.Name, delay)
 	startCountdown(client, countdowns, env, int(delay.Seconds()))

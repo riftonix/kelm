@@ -53,19 +53,34 @@ kubectl annotate namespace preview-app-api \
 
 Kelm uses the maximum `updateTimestamp` across the environment group.
 
-## Configure Zarf Package Removal
+## Configure Removal Hooks
 
-When Zarf integration is enabled, add the Zarf markers to the managed namespace:
+Removal hooks are experimental and disabled by default. First [enable hooks and configure a runner](deploy-with-helm.md#enable-removal-hooks). Then add `kelm.riftonix.io/hooks.pre`, `kelm.riftonix.io/hooks.post`, or both to a managed namespace.
+
+The following example preserves Zarf cleanup for `preview-app`. Deployment CI must select the concrete image version and package arguments when it writes the annotations:
 
 ```yaml
 metadata:
-  labels:
-    kelm.riftonix.io/managed: "true"
-    kelm.riftonix.io/env.name: "preview-app"
-    zarf.dev/agent: "enabled"
   annotations:
-    zarf.dev/package.name: "preview-app"
+    kelm.riftonix.io/hooks.pre: |
+      - name: zarf-remove
+        image: ghcr.io/zarf-dev/zarf/agent:v1.0.1
+        command: ["/zarf"]
+        args: ["package", "remove", "preview-app", "--confirm"]
+    kelm.riftonix.io/hooks.post: |
+      - name: zarf-prune
+        image: ghcr.io/zarf-dev/zarf/agent:v1.0.1
+        command: ["/zarf"]
+        args: ["tools", "registry", "prune", "--confirm"]
 ```
 
-Kelm removes the Zarf package before forcing namespace deletion.
+Use the image version or digest that matches the deployed package. Add `--namespace` to `zarf package remove` only when the package was deployed with that override. The Zarf agent image is distroless; if cleanup requires a shell or other utilities, supply a compatible runner image and command instead.
+
+A phase declared on one member applies once to the whole group. Repeating it on other members is allowed only when the decoded steps are identical, including their order. Kelm rejects unknown fields and conflicting or malformed declarations without deleting any group member.
+
+Pre-removal commands run in list order before the existing namespace deletion path. Post-removal commands run only after every target namespace is gone. A failed or uncertain step skips the rest of its phase; pre-removal failure still proceeds to namespace deletion. A namespace deletion retry repeats pre-removal steps, and a restart or resync can lose pending post-removal steps. Commands must therefore be retry-safe and repeat-safe.
+
+These annotations execute images and commands with the configured runner's permissions. Use RBAC and admission controls to ensure only trusted deployment identities can create managed namespaces or modify hook annotations, and use a dedicated runner ServiceAccount rather than the controller identity.
+
+See [Hook Step Schema](../reference/labels-and-annotations.md#hook-step-schema) for the exact fields and [Removal Hooks](../explanation/removal-hooks.md) for operational limitations.
 

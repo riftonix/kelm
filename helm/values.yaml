@@ -2,16 +2,20 @@ image:
   registry: ghcr.io
   repository: riftonix/kelm
   pullPolicy: IfNotPresent
-  tag: "0.1.4"
+  tag: "0.2.0"
+
+replicaCount: 1
 
 serviceAccount:
   create: true
   annotations: {}
   name: ""
 
-zarf:
+hooks:
   enabled: false
-  namespace: zarf
+  serviceAccountName: ""
+  retries: 3
+  activeDeadlineSeconds: 1800
 
 retryDelay: "1h"
 watchRetryDelay: "10s"

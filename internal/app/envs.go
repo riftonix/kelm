@@ -30,8 +30,6 @@ type RawEnvPart struct {
 	NsData              core.Namespace
 	CreationTimestamp   time.Time
 	UpdateTimestamp     time.Time
-	IsZarf              bool
-	ZarfPackageName     string
 }
 
 // 1 RawEnv = n namespaces
@@ -43,8 +41,7 @@ type RawEnv struct {
 	NotificationFactors []float64
 	CreationTimestamp   time.Time
 	UpdateTimestamp     time.Time
-	IsZarf              bool
-	ZarfPackageName     string
+	hookDeclarations    []hookDeclaration
 }
 
 // 1 RawEnv = 1 Env; Env - resulted entity, needs for kelm.go
@@ -56,8 +53,7 @@ type Env struct {
 	RemainingNotificationsTtl []time.Duration
 	CreationTimestamp         time.Time
 	UpdateTimestamp           time.Time
-	IsZarf                    bool
-	ZarfPackageName           string
+	Hooks                     *HookPlan
 }
 
 func getIgnoredNamespaces() []string {
@@ -82,9 +78,7 @@ func getIgnoredNamespaces() []string {
 
 var ignoredNamespaces = getIgnoredNamespaces()
 
-func isZarfEnabled() bool {
-	return os.Getenv("ZARF_ENABLED") == "true"
-}
+const kelmNamespace = "kelm"
 
 func handleNamespace(ns core.Namespace) (RawEnvPart, error) {
 	for _, ignored := range ignoredNamespaces {
@@ -139,17 +133,6 @@ func handleNamespace(ns core.Namespace) (RawEnvPart, error) {
 	rawEnvPart.NsData = ns
 	rawEnvPart.CreationTimestamp = ns.CreationTimestamp.Time.UTC()
 	rawEnvPart.UpdateTimestamp = parsedUpdateTimestamp
-	if isZarfEnabled() && ns.Labels["zarf.dev/agent"] == "enabled" {
-		zarfPackageName := ns.Annotations["zarf.dev/package.name"]
-		if zarfPackageName == "" {
-			return rawEnvPart, fmt.Errorf(
-				"namespace %s has zarf.dev/agent=enabled but is missing zarf.dev/package.name",
-				ns.Name,
-			)
-		}
-		rawEnvPart.IsZarf = true
-		rawEnvPart.ZarfPackageName = zarfPackageName
-	}
 	return rawEnvPart, nil
 }
 
@@ -171,11 +154,39 @@ func updateRawEnv(rawEnv RawEnv, rawEnvPart RawEnvPart) RawEnv {
 	rawEnv.NotificationFactors = slices.Compact(rawEnv.NotificationFactors)
 	rawEnv.CreationTimestamp = timer.GetMaxTime(rawEnv.CreationTimestamp, rawEnvPart.CreationTimestamp)
 	rawEnv.UpdateTimestamp = timer.GetMaxTime(rawEnv.UpdateTimestamp, rawEnvPart.UpdateTimestamp)
-	if rawEnvPart.IsZarf {
-		rawEnv.IsZarf = true
-		rawEnv.ZarfPackageName = rawEnvPart.ZarfPackageName
+	for _, phase := range []string{"pre", "post"} {
+		annotation := hookAnnotationPrefix + phase
+		if value, ok := rawEnvPart.NsData.Annotations[annotation]; ok {
+			rawEnv.hookDeclarations = append(rawEnv.hookDeclarations, hookDeclaration{
+				namespace: rawEnvPart.Name,
+				phase:     phase,
+				value:     value,
+			})
+		}
 	}
 	return rawEnv
+}
+
+func selectRemovalTargets(rawEnv RawEnv, plan *HookPlan, config hooksConfig) ([]string, error) {
+	if plan != nil && !config.Enabled {
+		return nil, fmt.Errorf("env %q declares hooks while HOOKS_ENABLED=false", rawEnv.Name)
+	}
+
+	allNamespaces := make([]string, 0, len(rawEnv.Namespaces))
+	for _, ns := range rawEnv.Namespaces {
+		allNamespaces = append(allNamespaces, ns.Name)
+	}
+	if plan != nil && slices.Contains(allNamespaces, kelmNamespace) {
+		return nil, fmt.Errorf("env %q declares hooks and contains protected namespace %q", rawEnv.Name, kelmNamespace)
+	}
+
+	targets := make([]string, 0, len(allNamespaces))
+	for _, namespace := range allNamespaces {
+		if namespace != kelmNamespace {
+			targets = append(targets, namespace)
+		}
+	}
+	return targets, nil
 }
 
 func getEnvs(client kubernetes.Interface, labelsSet labels.Set) (map[string]Env, error) {
@@ -197,21 +208,39 @@ func getEnvs(client kubernetes.Interface, labelsSet labels.Set) (map[string]Env,
 		}
 		rawEnvs[rawEnvPart.EnvName] = updateRawEnv(rawEnvs[rawEnvPart.EnvName], rawEnvPart)
 	}
+	config, err := getHooksConfig()
+	if err != nil {
+		return nil, err
+	}
 	for _, rawEnv := range rawEnvs {
-		var env Env
-		env.Name = rawEnv.Name
-		for _, ns := range rawEnv.Namespaces {
-			env.Namespaces = append(env.Namespaces, ns.Name)
+		hookPlan, err := decodeHookPlan(rawEnv.hookDeclarations)
+		if err != nil {
+			logrus.Errorf("Invalid hooks for env %q: %v", rawEnv.Name, err)
+			continue
 		}
-		env.RemainingTtl, err = timer.GetDuration(rawEnv.CreationTimestamp, rawEnv.Ttl, 1)
+		targets, err := selectRemovalTargets(rawEnv, hookPlan, config)
+		if err != nil {
+			logrus.Errorf("Cannot schedule removal: %v", err)
+			continue
+		}
+		if len(targets) == 0 {
+			logrus.Warnf("Env %q has no removable namespaces", rawEnv.Name)
+			continue
+		}
+
+		env := Env{
+			Name:       rawEnv.Name,
+			Namespaces: targets,
+			Hooks:      hookPlan,
+		}
+		removalBase := timer.GetMaxTime(rawEnv.CreationTimestamp, rawEnv.UpdateTimestamp)
+		env.RemainingTtl, err = timer.GetDuration(removalBase, rawEnv.Ttl, 1)
 		if err != nil {
 			// You should not see this log, rawEnvPart already validated
 			logrus.Warningf("Failed to parse annotations in %s: %v\n", rawEnv.Name, err)
 			continue
 		}
 		env.ReplenishRatio = rawEnv.ReplenishRatio
-		env.IsZarf = rawEnv.IsZarf
-		env.ZarfPackageName = rawEnv.ZarfPackageName
 		for _, factor := range rawEnv.NotificationFactors {
 			remainingNotificationTtl, err := timer.GetDuration(rawEnv.CreationTimestamp, rawEnv.Ttl, factor)
 			if err != nil {

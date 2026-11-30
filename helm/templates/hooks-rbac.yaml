@@ -1,0 +1,33 @@
+{{- if .Values.hooks.enabled }}
+{{- $controllerServiceAccountName := include "common.serviceAccountName" (list . .Values.serviceAccount) }}
+{{- if empty .Values.hooks.serviceAccountName }}
+{{- fail "hooks.serviceAccountName is required when hooks are enabled" }}
+{{- end }}
+{{- if eq $controllerServiceAccountName .Values.hooks.serviceAccountName }}
+{{- fail "hooks.serviceAccountName must differ from the controller ServiceAccount" }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: "kelm-hook-controller"
+  namespace: "kelm"
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: "kelm-hook-controller"
+  namespace: "kelm"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: "kelm-hook-controller"
+subjects:
+  - kind: ServiceAccount
+    name: "{{ $controllerServiceAccountName }}"
+    namespace: "{{ .Release.Namespace }}"
+{{- end }}

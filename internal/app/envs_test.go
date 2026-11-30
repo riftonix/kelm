@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"kelm/internal/pkg/timer"
+
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -99,41 +101,6 @@ func TestHandleNamespace(t *testing.T) {
 		_, err := handleNamespace(ns)
 		if err == nil || err.Error() == "" {
 			t.Error("Expected error for bad updateTimestamp")
-		}
-	})
-
-	t.Run("zarf namespace with all labels", func(t *testing.T) {
-		t.Setenv("ZARF_ENABLED", "true")
-		ns := makeZarfNamespace("zarf-ns", "env-zarf", "1h", "1.5", string(notificationFactors), validTime, time.Now().Add(-2*time.Hour), "my-package")
-		result, err := handleNamespace(*ns)
-		if err != nil {
-			t.Fatalf("Expected no error, got %v", err)
-		}
-		if !result.IsZarf {
-			t.Error("Expected IsZarf=true")
-		}
-		if result.ZarfPackageName != "my-package" {
-			t.Errorf("Expected ZarfPackageName 'my-package', got %q", result.ZarfPackageName)
-		}
-	})
-
-	t.Run("zarf namespace missing package.name", func(t *testing.T) {
-		t.Setenv("ZARF_ENABLED", "true")
-		ns := makeZarfNamespace("zarf-ns", "env-zarf", "1h", "1.5", string(notificationFactors), validTime, time.Now().Add(-2*time.Hour), "")
-		_, err := handleNamespace(*ns)
-		if err == nil {
-			t.Error("Expected error for missing zarf.dev/package.name")
-		}
-	})
-
-	t.Run("non-zarf namespace has IsZarf=false", func(t *testing.T) {
-		ns := makeNamespace("plain-ns", "env1", "1h", "1.5", string(notificationFactors), validTime, time.Now().Add(-2*time.Hour), "true")
-		result, err := handleNamespace(*ns)
-		if err != nil {
-			t.Fatalf("Expected no error, got %v", err)
-		}
-		if result.IsZarf {
-			t.Error("Expected IsZarf=false for namespace without zarf labels")
 		}
 	})
 }
@@ -342,7 +309,7 @@ func TestGetEnvs(t *testing.T) {
 		}
 	})
 
-	t.Run("zarf namespace propagates IsZarf and package info", func(t *testing.T) {
+	t.Run("legacy Zarf metadata uses ordinary removal", func(t *testing.T) {
 		t.Setenv("ZARF_ENABLED", "true")
 		client := fake.NewSimpleClientset(
 			makeZarfNamespace("ns1", "env1", "1h", "1.5", string(notificationFactors), validTime, time.Now().Add(-2*time.Hour), "my-pkg"),
@@ -353,13 +320,10 @@ func TestGetEnvs(t *testing.T) {
 		}
 		env, ok := envs["env1"]
 		if !ok {
-			t.Fatalf("Expected env1 to be present")
+			t.Fatal("Expected env1 to be present")
 		}
-		if !env.IsZarf {
-			t.Error("Expected env.IsZarf=true")
-		}
-		if env.ZarfPackageName != "my-pkg" {
-			t.Errorf("Expected ZarfPackageName 'my-pkg', got %q", env.ZarfPackageName)
+		if env.Hooks != nil {
+			t.Error("Expected ordinary removal without a hook plan")
 		}
 	})
 
@@ -375,4 +339,63 @@ func TestGetEnvs(t *testing.T) {
 			t.Fatal("Expected error from client, got nil")
 		}
 	})
+}
+
+func TestGetEnvsRemovalExpiryUsesLatestGroupActivity(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	tests := []struct {
+		name         string
+		first        *core.Namespace
+		second       *core.Namespace
+		expectedBase time.Time
+	}{
+		{
+			name: "latest update is later than latest creation",
+			first: makeNamespace(
+				"ns1", "env1", "10h", "1.5", `[0.5]`,
+				now.Add(-time.Hour).Format(time.RFC3339), now.Add(-4*time.Hour), "true",
+			),
+			second: makeNamespace(
+				"ns2", "env1", "10h", "1.5", `[0.5]`,
+				now.Add(-3*time.Hour).Format(time.RFC3339), now.Add(-2*time.Hour), "true",
+			),
+			expectedBase: now.Add(-time.Hour),
+		},
+		{
+			name: "latest creation is later than latest update",
+			first: makeNamespace(
+				"ns1", "env1", "10h", "1.5", `[0.5]`,
+				now.Add(-5*time.Hour).Format(time.RFC3339), now.Add(-time.Hour), "true",
+			),
+			second: makeNamespace(
+				"ns2", "env1", "10h", "1.5", `[0.5]`,
+				now.Add(-2*time.Hour).Format(time.RFC3339), now.Add(-3*time.Hour), "true",
+			),
+			expectedBase: now.Add(-time.Hour),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			envs, err := getEnvs(
+				fake.NewSimpleClientset(test.first, test.second),
+				labels.Set{"kelm.riftonix.io/managed": "true"},
+			)
+			if err != nil {
+				t.Fatalf("Expected no error, got %v", err)
+			}
+			expected, err := timer.GetDuration(test.expectedBase, "10h", 1)
+			if err != nil {
+				t.Fatalf("Expected valid test TTL, got %v", err)
+			}
+			actual := envs["env1"].RemainingTtl
+			delta := actual - expected
+			if delta < 0 {
+				delta = -delta
+			}
+			if delta > time.Second {
+				t.Errorf("Expected remaining TTL %v from %v, got %v", expected, test.expectedBase, actual)
+			}
+		})
+	}
 }
