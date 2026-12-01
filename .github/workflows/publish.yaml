@@ -17,7 +17,7 @@ env:
   # renovate: datasource=repology depName=manjaro_stable/dagger
   DAGGER_VERSION: 0.21.11
   # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/go-ci/v(?<version>.*)$
-  GO_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/go-ci@scenarios/go-ci/v0.3.0
+  GO_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/go-ci@scenarios/go-ci/v0.5.0
 
 jobs:
   publish:
@@ -46,6 +46,7 @@ jobs:
             --package=./cmd/kelm \
             --version-file=internal/version/version.go \
             --image-repository=ghcr.io/riftonix/kelm \
+            --git-system=github \
             --registry-login="$GITHUB_ACTOR" \
             --registry-password=env://GITHUB_TOKEN \
             --git-token=env://GITHUB_TOKEN
