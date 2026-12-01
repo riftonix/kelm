@@ -2,7 +2,7 @@ image:
   registry: ghcr.io
   repository: riftonix/kelm
   pullPolicy: IfNotPresent
-  tag: "0.2.1"
+  tag: "0.2.2"
 
 replicaCount: 1
 
