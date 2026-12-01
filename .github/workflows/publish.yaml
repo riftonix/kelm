@@ -46,6 +46,7 @@ jobs:
             --package=./cmd/kelm \
             --version-file=internal/version/version.go \
             --image-repository=ghcr.io/riftonix/kelm \
+            --make-latest \
             --git-system=github \
             --registry-login="$GITHUB_ACTOR" \
             --registry-password=env://GITHUB_TOKEN \
