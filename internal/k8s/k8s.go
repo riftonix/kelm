@@ -105,7 +105,6 @@ func ForceDeleteNamespaces(
 			} else {
 				result.State = "error"
 			}
-			result.State = "error"
 			result.FinalizerError = err
 			result.Duration = time.Since(start)
 			results = append(results, result)

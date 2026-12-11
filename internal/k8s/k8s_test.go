@@ -168,3 +168,56 @@ func TestForceDeleteNamespaces(t *testing.T) {
 		}
 	}
 }
+
+func TestForceDeleteNamespacesFinalizeErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		finalizeErr error
+		wantState   string
+	}{
+		{
+			name:        "NotFound during Finalize reports deleted",
+			finalizeErr: k8serrors.NewNotFound(core.Resource("namespaces"), "ns-finalize"),
+			wantState:   "deleted",
+		},
+		{
+			name:        "Unexpected error during Finalize reports error",
+			finalizeErr: errors.New("finalize api failure"),
+			wantState:   "error",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ns := &core.Namespace{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "ns-finalize",
+					Finalizers: []string{"test/finalizer"},
+				},
+			}
+			client := fake.NewSimpleClientset(ns)
+			client.PrependReactor("delete", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, nil
+			})
+			finalizeCalled := false
+			client.PrependReactor("*", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if action.GetSubresource() != "finalize" {
+					return false, nil, nil
+				}
+				finalizeCalled = true
+				return true, nil, tc.finalizeErr
+			})
+
+			results := ForceDeleteNamespaces(client, []string{"ns-finalize"}, 60*time.Millisecond, 20*time.Millisecond)
+			if !finalizeCalled {
+				t.Fatalf("Expected Finalize subresource call to be invoked")
+			}
+			if len(results) != 1 {
+				t.Fatalf("Expected 1 result, got %d", len(results))
+			}
+			if results[0].State != tc.wantState {
+				t.Errorf("Expected state %q, got %q (finalizerErr=%v)", tc.wantState, results[0].State, results[0].FinalizerError)
+			}
+		})
+	}
+}

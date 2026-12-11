@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"kelm/internal/pkg/k8s"
+	"kelm/internal/k8s"
 
 	"github.com/sirupsen/logrus"
 	core "k8s.io/api/core/v1"

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"kelm/internal/pkg/timer"
+	"kelm/internal/timer"
 
 	"github.com/sirupsen/logrus"
 	core "k8s.io/api/core/v1"
