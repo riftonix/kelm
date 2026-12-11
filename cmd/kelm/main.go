@@ -2,7 +2,7 @@ package main
 
 import (
 	kelm "kelm/internal/app"
-	"kelm/internal/pkg/logger"
+	"kelm/internal/logger"
 )
 
 func main() {

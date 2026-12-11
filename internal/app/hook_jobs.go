@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"kelm/internal/pkg/k8s"
+	"kelm/internal/k8s"
 
 	"github.com/sirupsen/logrus"
 	batch "k8s.io/api/batch/v1"

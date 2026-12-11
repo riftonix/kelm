@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"kelm/internal/pkg/timer"
+	"kelm/internal/timer"
 
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
