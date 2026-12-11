@@ -7,7 +7,7 @@
 | `image.registry` | `ghcr.io` | Container registry. |
 | `image.repository` | `riftonix/kelm` | Image repository. |
 | `image.pullPolicy` | `IfNotPresent` | Kubernetes image pull policy. |
-| `image.tag` | `0.2.0` | Image tag. |
+| `image.tag` | `0.2.2` | Image tag. |
 
 ## Controller
 

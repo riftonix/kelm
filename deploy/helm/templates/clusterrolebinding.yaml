@@ -8,5 +8,5 @@ roleRef:
   name: "system:controller:namespace-controller"
 subjects:
   - kind: ServiceAccount
-    name: "{{ include "common.serviceAccountName" (list . .Values.serviceAccount) }}"
+    name: "{{ include "kelm.serviceAccountName" . }}"
     namespace: "{{ .Release.Namespace }}"

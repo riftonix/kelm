@@ -39,7 +39,7 @@ Run the operator (requires access to your kubeconfig):
 Install the controller chart from the repository root:
 
 ```sh
-helm install kelm ./helm
+helm install kelm ./deploy/helm
 ```
 
 See the [Helm deployment guide](docs/how-to/deploy-with-helm.md) for hooks and migration configuration.
@@ -80,7 +80,7 @@ Kelm can run deployment-defined commands as Kubernetes Jobs before and after rem
 Create a dedicated runner ServiceAccount in the `kelm` namespace, grant it the permissions required by the hook commands, then enable hooks:
 
 ```sh
-helm install kelm ./helm \
+helm install kelm ./deploy/helm \
   --set hooks.enabled=true \
   --set hooks.serviceAccountName=zarf-cleanup
 ```
