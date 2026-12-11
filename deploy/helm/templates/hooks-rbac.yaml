@@ -1,5 +1,5 @@
 {{- if .Values.hooks.enabled }}
-{{- $controllerServiceAccountName := include "common.serviceAccountName" (list . .Values.serviceAccount) }}
+{{- $controllerServiceAccountName := include "kelm.serviceAccountName" . }}
 {{- if empty .Values.hooks.serviceAccountName }}
 {{- fail "hooks.serviceAccountName is required when hooks are enabled" }}
 {{- end }}

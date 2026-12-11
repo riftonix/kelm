@@ -13,7 +13,7 @@ This tutorial deploys Kelm with Helm and configures one managed namespace.
 Install the chart from the repository root:
 
 ```sh
-helm install kelm ./helm
+helm install kelm ./deploy/helm
 ```
 
 The default chart deploys the operator image from `ghcr.io/riftonix/kelm`.

@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kelm.fullname" . }}
+  labels:
+    {{- include "kelm.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "kelm.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "kelm.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "kelm.serviceAccountName" . }}
+      containers:
+        - name: {{ .Chart.Name }}
+          image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- $microservice := .Values.microservice | default dict }}
+          {{- with $microservice.command }}
+          command:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- $envs := $microservice.envs | default dict }}
+            {{- range $key := keys $envs | sortAlpha }}
+            - name: {{ $key }}
+              value: {{ index $envs $key | quote }}
+            {{- end }}
+            - name: HOOKS_ENABLED
+              value: {{ .Values.hooks.enabled | quote }}
+            - name: HOOKS_SERVICE_ACCOUNT_NAME
+              value: {{ .Values.hooks.serviceAccountName | quote }}
+            - name: HOOKS_RETRIES
+              value: {{ .Values.hooks.retries | quote }}
+            - name: HOOKS_ACTIVE_DEADLINE_SECONDS
+              value: {{ .Values.hooks.activeDeadlineSeconds | quote }}
+            - name: RETRY_DELAY
+              value: {{ .Values.retryDelay | quote }}
+            - name: WATCH_RETRY_DELAY
+              value: {{ .Values.watchRetryDelay | quote }}
+            - name: RESYNC_INTERVAL
+              value: {{ .Values.resyncInterval | quote }}
+          resources:
+            {{- toYaml (.Values.resources | default dict) | nindent 12 }}
