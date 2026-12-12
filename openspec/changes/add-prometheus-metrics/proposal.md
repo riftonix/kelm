@@ -14,7 +14,7 @@ Cluster operators cannot see which preview environments are currently active, ho
 
 ### Scope
 
-- Flatten `internal/pkg/{k8s,logger,timer}` to `internal/{k8s,logger,timer}` following Go module layout best practices, and introduce `internal/metrics` for observability and HTTP endpoints.
+- Flatten `internal/pkg/{k8s,logger,timer}` to `internal/{k8s,logger,timer}` following Go module layout best practices, introduce `internal/metrics` for Prometheus metrics, and add health/metrics HTTP server lifecycle management in `internal/app`.
 - Fix the `NamespaceDeleteResult.State` bug in `internal/k8s/k8s.go` where `NotFound` during `Finalize` is unconditionally overwritten with `"error"`.
 - Replace `select {}` in `internal/app/kelm.go` with graceful shutdown via `signal.NotifyContext`, cancelling active countdown timers and shutting down HTTP servers cleanly on `SIGINT`/`SIGTERM`.
 - Add an always-on health HTTP server (`HEALTH_ADDR`, default `:8081`) serving `GET /healthz` (liveness) and `GET /readyz` (readiness: `503` until initial discovery completes and during shutdown, `200` while watching).
