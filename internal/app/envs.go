@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kelm/internal/metrics"
 	"kelm/internal/timer"
 
 	"github.com/sirupsen/logrus"
@@ -48,12 +49,43 @@ type RawEnv struct {
 type Env struct {
 	Name                      string
 	Namespaces                []string
+	Ttl                       time.Duration
+	ExpiresAt                 time.Time
 	RemainingTtl              time.Duration
 	ReplenishRatio            float64
 	RemainingNotificationsTtl []time.Duration
 	CreationTimestamp         time.Time
 	UpdateTimestamp           time.Time
 	Hooks                     *HookPlan
+}
+
+func (e Env) toMetricsSnapshot() metrics.EnvSnapshot {
+	return metrics.EnvSnapshot{
+		Name:         e.Name,
+		Namespaces:   e.Namespaces,
+		TTLSeconds:   e.Ttl.Seconds(),
+		ExpiresAt:    e.ExpiresAt,
+		HasPreHooks:  e.Hooks != nil && len(e.Hooks.Pre) > 0,
+		HasPostHooks: e.Hooks != nil && len(e.Hooks.Post) > 0,
+	}
+}
+
+type envCollectionResult struct {
+	Envs              map[string]Env
+	BlockedEnvs       map[string]string
+	InvalidNamespaces map[string]struct{}
+}
+
+func (r envCollectionResult) toMetricsSnapshot() metrics.Snapshot {
+	envs := make(map[string]metrics.EnvSnapshot, len(r.Envs))
+	for name, env := range r.Envs {
+		envs[name] = env.toMetricsSnapshot()
+	}
+	return metrics.Snapshot{
+		Envs:              envs,
+		BlockedEnvs:       r.BlockedEnvs,
+		InvalidNamespaces: r.InvalidNamespaces,
+	}
 }
 
 func getIgnoredNamespaces() []string {
@@ -80,11 +112,13 @@ var ignoredNamespaces = getIgnoredNamespaces()
 
 const kelmNamespace = "kelm"
 
+func isIgnoredNamespace(name string) bool {
+	return slices.Contains(ignoredNamespaces, name)
+}
+
 func handleNamespace(ns core.Namespace) (RawEnvPart, error) {
-	for _, ignored := range ignoredNamespaces {
-		if ns.Name == ignored {
-			return RawEnvPart{}, fmt.Errorf("namespace %s is in ignored list", ns.Name)
-		}
+	if isIgnoredNamespace(ns.Name) {
+		return RawEnvPart{}, fmt.Errorf("namespace %s is in ignored list", ns.Name)
 	}
 	isManaged := ns.Labels["kelm.riftonix.io/managed"]
 	envName := ns.Labels["kelm.riftonix.io/env.name"]
@@ -101,6 +135,9 @@ func handleNamespace(ns core.Namespace) (RawEnvPart, error) {
 	}
 	if ttl == "" {
 		return rawEnvPart, fmt.Errorf("namespace %s has empty annotation kelm.riftonix.io/ttl.removal", ns.Name)
+	}
+	if _, err := time.ParseDuration(ttl); err != nil {
+		return rawEnvPart, fmt.Errorf("failed to parse namespace %s annotation kelm.riftonix.io/ttl.removal '%s': %w", ns.Name, ttl, err)
 	}
 	if replenishRatio == "" {
 		return rawEnvPart, fmt.Errorf("namespace %s has empty annotation kelm.riftonix.io/ttl.replenishRatio", ns.Name)
@@ -167,9 +204,9 @@ func updateRawEnv(rawEnv RawEnv, rawEnvPart RawEnvPart) RawEnv {
 	return rawEnv
 }
 
-func selectRemovalTargets(rawEnv RawEnv, plan *HookPlan, config hooksConfig) ([]string, error) {
+func selectRemovalTargets(rawEnv RawEnv, plan *HookPlan, config hooksConfig) ([]string, string, error) {
 	if plan != nil && !config.Enabled {
-		return nil, fmt.Errorf("env %q declares hooks while HOOKS_ENABLED=false", rawEnv.Name)
+		return nil, metrics.BlockedReasonHooksDisabled, fmt.Errorf("env %q declares hooks while HOOKS_ENABLED=false", rawEnv.Name)
 	}
 
 	allNamespaces := make([]string, 0, len(rawEnv.Namespaces))
@@ -177,7 +214,7 @@ func selectRemovalTargets(rawEnv RawEnv, plan *HookPlan, config hooksConfig) ([]
 		allNamespaces = append(allNamespaces, ns.Name)
 	}
 	if plan != nil && slices.Contains(allNamespaces, kelmNamespace) {
-		return nil, fmt.Errorf("env %q declares hooks and contains protected namespace %q", rawEnv.Name, kelmNamespace)
+		return nil, metrics.BlockedReasonProtectedNamespace, fmt.Errorf("env %q declares hooks and contains protected namespace %q", rawEnv.Name, kelmNamespace)
 	}
 
 	targets := make([]string, 0, len(allNamespaces))
@@ -186,58 +223,86 @@ func selectRemovalTargets(rawEnv RawEnv, plan *HookPlan, config hooksConfig) ([]
 			targets = append(targets, namespace)
 		}
 	}
-	return targets, nil
+	return targets, "", nil
 }
 
 func getEnvs(client kubernetes.Interface, labelsSet labels.Set) (map[string]Env, error) {
+	result, err := collectEnvs(client, labelsSet)
+	if err != nil {
+		return nil, err
+	}
+	return result.Envs, nil
+}
+
+func collectEnvs(client kubernetes.Interface, labelsSet labels.Set) (envCollectionResult, error) {
 	filter := meta.ListOptions{
 		LabelSelector: labels.SelectorFromSet(labelsSet).String(),
 	}
 	logrus.Debug("Gathering namespaces...")
 	namespaces, err := client.CoreV1().Namespaces().List(context.Background(), filter)
 	if err != nil {
-		return nil, err
+		return envCollectionResult{}, err
 	}
-	envs := make(map[string]Env)
+	result := envCollectionResult{
+		Envs:              make(map[string]Env),
+		BlockedEnvs:       make(map[string]string),
+		InvalidNamespaces: make(map[string]struct{}),
+	}
 	rawEnvs := make(map[string]RawEnv)
 	for _, ns := range namespaces.Items {
 		rawEnvPart, err := handleNamespace(ns)
 		if err != nil {
 			logrus.Warningf("%v", err)
+			if !isIgnoredNamespace(ns.Name) && ns.Labels["kelm.riftonix.io/managed"] == "true" {
+				result.InvalidNamespaces[ns.Name] = struct{}{}
+			}
 			continue
 		}
 		rawEnvs[rawEnvPart.EnvName] = updateRawEnv(rawEnvs[rawEnvPart.EnvName], rawEnvPart)
 	}
 	config, err := getHooksConfig()
 	if err != nil {
-		return nil, err
+		return envCollectionResult{}, err
 	}
 	for _, rawEnv := range rawEnvs {
 		hookPlan, err := decodeHookPlan(rawEnv.hookDeclarations)
 		if err != nil {
 			logrus.Errorf("Invalid hooks for env %q: %v", rawEnv.Name, err)
+			result.BlockedEnvs[rawEnv.Name] = metrics.BlockedReasonInvalidHooks
 			continue
 		}
-		targets, err := selectRemovalTargets(rawEnv, hookPlan, config)
+		targets, blockedReason, err := selectRemovalTargets(rawEnv, hookPlan, config)
 		if err != nil {
 			logrus.Errorf("Cannot schedule removal: %v", err)
+			result.BlockedEnvs[rawEnv.Name] = blockedReason
 			continue
 		}
 		if len(targets) == 0 {
 			logrus.Warnf("Env %q has no removable namespaces", rawEnv.Name)
+			result.BlockedEnvs[rawEnv.Name] = metrics.BlockedReasonNoTargets
+			continue
+		}
+
+		ttlDuration, err := time.ParseDuration(rawEnv.Ttl)
+		if err != nil {
+			logrus.Warningf("Failed to parse annotations in %s: %v\n", rawEnv.Name, err)
+			result.BlockedEnvs[rawEnv.Name] = metrics.BlockedReasonInvalidAnnotations
 			continue
 		}
 
 		env := Env{
 			Name:       rawEnv.Name,
 			Namespaces: targets,
+			Ttl:        ttlDuration,
 			Hooks:      hookPlan,
 		}
 		removalBase := timer.GetMaxTime(rawEnv.CreationTimestamp, rawEnv.UpdateTimestamp)
+		env.ExpiresAt = removalBase.UTC().Add(ttlDuration)
 		env.RemainingTtl, err = timer.GetDuration(removalBase, rawEnv.Ttl, 1)
 		if err != nil {
 			// You should not see this log, rawEnvPart already validated
 			logrus.Warningf("Failed to parse annotations in %s: %v\n", rawEnv.Name, err)
+			result.BlockedEnvs[rawEnv.Name] = metrics.BlockedReasonInvalidAnnotations
 			continue
 		}
 		env.ReplenishRatio = rawEnv.ReplenishRatio
@@ -259,7 +324,7 @@ func getEnvs(client kubernetes.Interface, labelsSet labels.Set) (map[string]Env,
 			"CreationTimestamp":         env.CreationTimestamp,
 			"UpdateTimestamp":           env.UpdateTimestamp,
 		}).Infof("Env '%s' updated", env.Name)
-		envs[rawEnv.Name] = env
+		result.Envs[rawEnv.Name] = env
 	}
-	return envs, nil
+	return result, nil
 }

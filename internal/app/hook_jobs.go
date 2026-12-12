@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"kelm/internal/k8s"
+	"kelm/internal/metrics"
 
 	"github.com/sirupsen/logrus"
 	batch "k8s.io/api/batch/v1"
@@ -51,14 +52,22 @@ func newHookJob(step HookStep, config hooksConfig) *batch.Job {
 }
 
 func runHookPhase(client kubernetes.Interface, envName, phase string, steps []HookStep, config hooksConfig) {
+	runHookPhaseWithMetrics(client, envName, phase, steps, config, nil)
+}
+
+func runHookPhaseWithMetrics(client kubernetes.Interface, envName, phase string, steps []HookStep, config hooksConfig, m *metrics.Metrics) {
 	for _, step := range steps {
 		job := newHookJob(step, config)
 		ctx, cancel := context.WithTimeout(
 			context.Background(),
 			time.Duration(config.ActiveDeadlineSeconds)*time.Second,
 		)
+		start := time.Now()
 		result, err := k8s.RunJob(ctx, client, job, hookJobPollingPeriod)
+		duration := time.Since(start)
 		cancel()
+
+		m.RecordHookExecution(phase, string(result.State), duration)
 
 		fields := logrus.Fields{
 			"environment": envName,
