@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"kelm/internal/metrics"
 	"kelm/internal/timer"
 
 	core "k8s.io/api/core/v1"
@@ -398,4 +399,90 @@ func TestGetEnvsRemovalExpiryUsesLatestGroupActivity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCollectEnvsPopulatesTTLAndExpiresAt(t *testing.T) {
+	resetHooksConfigEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	updateTime := now.Add(-30 * time.Minute)
+	creationTime := now.Add(-2 * time.Hour)
+
+	client := fake.NewSimpleClientset(
+		makeNamespace("ns1", "env1", "2h", "1.5", `[0.5]`, updateTime.Format(time.RFC3339), creationTime, "true"),
+		makeNamespace("ns2", "env1", "4h", "1.5", `[0.5]`, now.Add(-1*time.Hour).Format(time.RFC3339), now.Add(-1*time.Hour), "true"),
+	)
+
+	res, err := collectEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
+	if err != nil {
+		t.Fatalf("collectEnvs returned error: %v", err)
+	}
+	env, ok := res.Envs["env1"]
+	if !ok {
+		t.Fatalf("expected env1 to be present")
+	}
+	if env.Ttl != 4*time.Hour {
+		t.Errorf("env.Ttl = %v, want 4h", env.Ttl)
+	}
+	wantExpiresAt := updateTime.Add(4 * time.Hour)
+	if !env.ExpiresAt.Equal(wantExpiresAt) {
+		t.Errorf("env.ExpiresAt = %v, want %v", env.ExpiresAt, wantExpiresAt)
+	}
+	if len(res.BlockedEnvs) != 0 || len(res.InvalidNamespaces) != 0 {
+		t.Errorf("expected no blocked envs or invalid namespaces, got blocked=%v invalid=%v", res.BlockedEnvs, res.InvalidNamespaces)
+	}
+}
+
+func TestCollectEnvsReportsBlockedReasons(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	validUpdate := now.Add(-10 * time.Minute).Format(time.RFC3339)
+
+	t.Run("invalid annotations, invalid hooks, and protected namespace", func(t *testing.T) {
+		resetHooksConfigEnv(t)
+		t.Setenv("HOOKS_ENABLED", "true")
+		t.Setenv("HOOKS_SERVICE_ACCOUNT_NAME", "hook-runner")
+
+		client := fake.NewSimpleClientset(
+			makeNamespace("good-ns", "good-env", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+			makeNamespace("bad-ttl-ns", "bad-ttl-env", "not-a-duration", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+			hookedNamespace("bad-hooks-ns", "bad-hooks-env", "- name: [", ""),
+			makeNamespace(kelmNamespace, "protected-env", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+			hookedNamespace("protected-member", "protected-env", validPreHooks, ""),
+		)
+
+		res, err := collectEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
+		if err != nil {
+			t.Fatalf("collectEnvs returned error: %v", err)
+		}
+		if _, ok := res.Envs["good-env"]; !ok {
+			t.Errorf("expected good-env to be active")
+		}
+		if _, ok := res.InvalidNamespaces["bad-ttl-ns"]; !ok {
+			t.Errorf("expected bad-ttl-ns in InvalidNamespaces, got %v", res.InvalidNamespaces)
+		}
+		if got := res.BlockedEnvs["bad-hooks-env"]; got != metrics.BlockedReasonInvalidHooks {
+			t.Errorf("bad-hooks-env reason = %q, want %q", got, metrics.BlockedReasonInvalidHooks)
+		}
+		if got := res.BlockedEnvs["protected-env"]; got != metrics.BlockedReasonProtectedNamespace {
+			t.Errorf("protected-env reason = %q, want %q", got, metrics.BlockedReasonProtectedNamespace)
+		}
+	})
+
+	t.Run("hooks disabled and no targets", func(t *testing.T) {
+		resetHooksConfigEnv(t)
+		client := fake.NewSimpleClientset(
+			hookedNamespace("hooked-ns", "hooks-disabled-env", validPreHooks, ""),
+			makeNamespace(kelmNamespace, "no-targets-env", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+		)
+
+		res, err := collectEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
+		if err != nil {
+			t.Fatalf("collectEnvs returned error: %v", err)
+		}
+		if got := res.BlockedEnvs["hooks-disabled-env"]; got != metrics.BlockedReasonHooksDisabled {
+			t.Errorf("hooks-disabled-env reason = %q, want %q", got, metrics.BlockedReasonHooksDisabled)
+		}
+		if got := res.BlockedEnvs["no-targets-env"]; got != metrics.BlockedReasonNoTargets {
+			t.Errorf("no-targets-env reason = %q, want %q", got, metrics.BlockedReasonNoTargets)
+		}
+	})
 }

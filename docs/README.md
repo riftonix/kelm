@@ -11,10 +11,11 @@ If you are new to Kelm, read the docs in this order:
 3. [Labels and Annotations](reference/labels-and-annotations.md) - check the exact namespace contract.
 4. [Architecture](explanation/architecture.md) - understand watches, resync, grouping, and deletion behavior.
 5. [Removal Hooks](explanation/removal-hooks.md) - understand the experimental Job contract, failure behavior, and migration from built-in Zarf cleanup.
+6. [Metrics, Health Probes, and Grafana Dashboard](reference/metrics.md) - monitor active environments, TTLs, deletions, hooks, and controller health with Prometheus and Grafana.
 
 ## Documentation Sections
 
 - [Tutorials](tutorials/getting-started.md): guided first steps.
 - [How-to guides](how-to/deploy-with-helm.md): task-oriented operations.
-- [Reference](reference/labels-and-annotations.md): labels, annotations, Helm values, and environment variables.
+- [Reference](reference/labels-and-annotations.md): labels, annotations, [metrics](reference/metrics.md), [Helm values](reference/helm-values.md), and [environment variables](reference/environment-variables.md).
 - [Explanation](explanation/architecture.md): design and operational model.

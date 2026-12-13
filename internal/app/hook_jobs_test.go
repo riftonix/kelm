@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"kelm/internal/metrics"
+
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -369,4 +371,104 @@ func TestResyncDoesNotRestoreLostPostHook(t *testing.T) {
 	if jobs := createdHookJobs(t, client); len(jobs) != 0 {
 		t.Errorf("Expected the disappeared post declaration to stay lost, got %+v", jobs)
 	}
+}
+
+func TestMakeDeleteCallbackRecordsHookAndDeletionMetrics(t *testing.T) {
+	configureHookExecution(t)
+	client := newTerminalHookClient(batch.JobComplete)
+	m := metrics.New(metrics.Options{Version: "0.2.2", HooksEnabled: true, PerEnvEnabled: true})
+
+	env := Env{
+		Name:       "env1",
+		Namespaces: []string{"target"},
+		Ttl:        time.Hour,
+		ExpiresAt:  time.Now().UTC(),
+		Hooks: &HookPlan{
+			Pre:  []HookStep{testHookStep("pre1")},
+			Post: []HookStep{testHookStep("post1")},
+		},
+	}
+	m.UpsertEnv(env.toMetricsSnapshot())
+
+	var countdowns []CountdownCancel
+	makeDeleteCallbackWithMetrics(client, &countdowns, env, m)(env.Namespaces)
+
+	families := gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_active_removals", nil, 0)
+	assertAppGauge(t, families, "kelm_managed_environments", nil, 0)
+	assertAppCounter(t, families, "kelm_environment_removals_total", map[string]string{"result": metrics.RemovalResultSuccess}, 1)
+	assertAppCounter(t, families, "kelm_namespace_deletions_total", map[string]string{"state": "not-found"}, 1)
+	assertAppCounter(t, families, "kelm_hook_executions_total", map[string]string{"phase": "pre", "outcome": "complete"}, 1)
+	assertAppCounter(t, families, "kelm_hook_executions_total", map[string]string{"phase": "post", "outcome": "complete"}, 1)
+
+	if h := metricWithLabels(families["kelm_hook_duration_seconds"], map[string]string{"phase": "pre"}); h == nil || h.GetHistogram().GetSampleCount() != 1 {
+		t.Fatalf("expected 1 pre hook duration sample, got %v", h)
+	}
+	if h := metricWithLabels(families["kelm_hook_duration_seconds"], map[string]string{"phase": "post"}); h == nil || h.GetHistogram().GetSampleCount() != 1 {
+		t.Fatalf("expected 1 post hook duration sample, got %v", h)
+	}
+	if h := metricWithLabels(families["kelm_namespace_deletion_duration_seconds"], map[string]string{"state": "not-found"}); h == nil || h.GetHistogram().GetSampleCount() != 1 {
+		t.Fatalf("expected 1 namespace deletion duration sample, got %v", h)
+	}
+}
+
+func TestMakeDeleteCallbackRecordsHookFailureUnknownBlockedAndRetryMetrics(t *testing.T) {
+	t.Run("failed hook and retry scheduled", func(t *testing.T) {
+		configureHookExecution(t)
+		client := newTerminalHookClient(batch.JobFailed)
+		client.PrependReactor("delete", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("delete failed")
+		})
+		m := metrics.New(metrics.Options{Version: "0.2.2", HooksEnabled: true, PerEnvEnabled: false})
+		env := Env{
+			Name:       "env-retry",
+			Namespaces: []string{"target"},
+			Hooks:      &HookPlan{Pre: []HookStep{testHookStep("pre")}},
+		}
+		var countdowns []CountdownCancel
+		t.Cleanup(func() { cancelAllCountdowns(&countdowns) })
+
+		makeDeleteCallbackWithMetrics(client, &countdowns, env, m)(env.Namespaces)
+
+		families := gatherMetricsMap(t, m)
+		assertAppCounter(t, families, "kelm_hook_executions_total", map[string]string{"phase": "pre", "outcome": "failed"}, 1)
+		assertAppCounter(t, families, "kelm_namespace_deletions_total", map[string]string{"state": "error"}, 1)
+		assertAppCounter(t, families, "kelm_environment_removals_total", map[string]string{"result": metrics.RemovalResultRetryScheduled}, 1)
+	})
+
+	t.Run("ambiguous hook create records unknown outcome", func(t *testing.T) {
+		configureHookExecution(t)
+		client := fake.NewSimpleClientset()
+		client.PrependReactor("create", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("ambiguous create")
+		})
+		m := metrics.New(metrics.Options{Version: "0.2.2", HooksEnabled: true, PerEnvEnabled: false})
+		env := Env{
+			Name:       "env-unknown",
+			Namespaces: []string{"target"},
+			Hooks:      &HookPlan{Pre: []HookStep{testHookStep("pre")}},
+		}
+		var countdowns []CountdownCancel
+		makeDeleteCallbackWithMetrics(client, &countdowns, env, m)(env.Namespaces)
+
+		families := gatherMetricsMap(t, m)
+		assertAppCounter(t, families, "kelm_hook_executions_total", map[string]string{"phase": "pre", "outcome": "unknown"}, 1)
+	})
+
+	t.Run("hooks disabled records blocked removal", func(t *testing.T) {
+		resetHooksConfigEnv(t)
+		client := fake.NewSimpleClientset()
+		m := metrics.New(metrics.Options{Version: "0.2.2", HooksEnabled: false, PerEnvEnabled: false})
+		env := Env{
+			Name:       "env-blocked",
+			Namespaces: []string{"target"},
+			Hooks:      &HookPlan{Pre: []HookStep{testHookStep("pre")}},
+		}
+		var countdowns []CountdownCancel
+		makeDeleteCallbackWithMetrics(client, &countdowns, env, m)(env.Namespaces)
+
+		families := gatherMetricsMap(t, m)
+		assertAppCounter(t, families, "kelm_environment_removals_total", map[string]string{"result": metrics.RemovalResultBlocked}, 1)
+		assertAppGauge(t, families, "kelm_active_removals", nil, 0)
+	})
 }

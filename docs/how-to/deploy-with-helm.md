@@ -41,6 +41,46 @@ helm upgrade --install kelm ./deploy/helm \
 
 `retryDelay` applies only to namespace deletion. Hook retries and deadlines are configured separately.
 
+## Configure Metrics, Probes, and Grafana Dashboard
+
+The chart always configures `/healthz` liveness and `/readyz` readiness probes on port `8081` (`health.port`) and exposes Prometheus metrics on port `9090` (`metrics.port`) with a `ClusterIP` `Service`.
+
+### Enable Prometheus Operator ServiceMonitor and Grafana Dashboard
+
+```sh
+helm upgrade --install kelm ./deploy/helm \
+  --set metrics.serviceMonitor.enabled=true \
+  --set metrics.serviceMonitor.labels.release=kube-prometheus-stack \
+  --set metrics.grafanaDashboard.enabled=true
+```
+
+### Scrape with Pod Annotations (Without Prometheus Operator)
+
+```sh
+helm upgrade --install kelm ./deploy/helm \
+  --set-string 'metrics.podAnnotations.prometheus\.io/scrape=true' \
+  --set-string 'metrics.podAnnotations.prometheus\.io/port=9090' \
+  --set-string 'metrics.podAnnotations.prometheus\.io/path=/metrics'
+```
+
+### Reduce Cardinality or Disable Metrics
+
+To keep low-cardinality operational metrics (Layer A) while disabling per-environment gauges (Layer B):
+
+```sh
+helm upgrade --install kelm ./deploy/helm \
+  --set metrics.perEnvEnabled=false
+```
+
+To disable the metrics server and `Service` completely while keeping Kubernetes health probes active on `:8081`:
+
+```sh
+helm upgrade --install kelm ./deploy/helm \
+  --set metrics.enabled=false
+```
+
+See [Metrics, Health Probes, and Grafana Dashboard](../reference/metrics.md) for all exported metrics, PromQL resource join prerequisites, and manual Grafana import instructions.
+
 ## Enable Removal Hooks
 
 Removal hooks are experimental. Before enabling them:

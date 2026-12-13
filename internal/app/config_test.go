@@ -90,3 +90,87 @@ func TestGetHooksConfig(t *testing.T) {
 		})
 	}
 }
+
+func resetObservabilityConfigEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("HEALTH_ADDR", "")
+	t.Setenv("METRICS_ENABLED", "")
+	t.Setenv("METRICS_ADDR", "")
+	t.Setenv("METRICS_PER_ENV_ENABLED", "")
+}
+
+func TestGetObservabilityConfig(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		resetObservabilityConfigEnv(t)
+		cfg, err := getObservabilityConfig()
+		if err != nil {
+			t.Fatalf("Expected no error, got %v", err)
+		}
+		if cfg.HealthAddr != ":8081" {
+			t.Errorf("HealthAddr = %q, want :8081", cfg.HealthAddr)
+		}
+		if !cfg.MetricsEnabled {
+			t.Error("Expected MetricsEnabled=true by default")
+		}
+		if cfg.MetricsAddr != ":9090" {
+			t.Errorf("MetricsAddr = %q, want :9090", cfg.MetricsAddr)
+		}
+		if !cfg.MetricsPerEnvEnabled {
+			t.Error("Expected MetricsPerEnvEnabled=true by default")
+		}
+	})
+
+	t.Run("valid overrides", func(t *testing.T) {
+		resetObservabilityConfigEnv(t)
+		t.Setenv("HEALTH_ADDR", "127.0.0.1:18081")
+		t.Setenv("METRICS_ENABLED", "true")
+		t.Setenv("METRICS_ADDR", "127.0.0.1:19090")
+		t.Setenv("METRICS_PER_ENV_ENABLED", "false")
+		cfg, err := getObservabilityConfig()
+		if err != nil {
+			t.Fatalf("Expected no error, got %v", err)
+		}
+		if cfg.HealthAddr != "127.0.0.1:18081" || cfg.MetricsAddr != "127.0.0.1:19090" || !cfg.MetricsEnabled || cfg.MetricsPerEnvEnabled {
+			t.Errorf("Unexpected config: %+v", cfg)
+		}
+	})
+
+	t.Run("colliding addresses allowed when metrics disabled", func(t *testing.T) {
+		resetObservabilityConfigEnv(t)
+		t.Setenv("HEALTH_ADDR", ":8081")
+		t.Setenv("METRICS_ENABLED", "false")
+		t.Setenv("METRICS_ADDR", ":8081")
+		cfg, err := getObservabilityConfig()
+		if err != nil {
+			t.Fatalf("Expected no error when metrics are disabled, got %v", err)
+		}
+		if cfg.MetricsEnabled {
+			t.Error("Expected MetricsEnabled=false")
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "invalid METRICS_ENABLED", env: map[string]string{"METRICS_ENABLED": "yes"}},
+		{name: "invalid METRICS_ENABLED numeric", env: map[string]string{"METRICS_ENABLED": "1"}},
+		{name: "invalid METRICS_PER_ENV_ENABLED", env: map[string]string{"METRICS_PER_ENV_ENABLED": "nope"}},
+		{name: "invalid HEALTH_ADDR missing port", env: map[string]string{"HEALTH_ADDR": "8081"}},
+		{name: "invalid HEALTH_ADDR zero port", env: map[string]string{"HEALTH_ADDR": ":0"}},
+		{name: "invalid HEALTH_ADDR out of range port", env: map[string]string{"HEALTH_ADDR": ":70000"}},
+		{name: "invalid METRICS_ADDR non-numeric port", env: map[string]string{"METRICS_ADDR": ":abc"}},
+		{name: "colliding exact addresses", env: map[string]string{"HEALTH_ADDR": ":9090", "METRICS_ADDR": ":9090"}},
+		{name: "colliding wildcard addresses", env: map[string]string{"HEALTH_ADDR": ":9090", "METRICS_ADDR": "0.0.0.0:9090"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetObservabilityConfigEnv(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			if _, err := getObservabilityConfig(); err == nil {
+				t.Fatalf("Expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}

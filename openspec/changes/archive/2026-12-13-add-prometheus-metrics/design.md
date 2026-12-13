@@ -46,12 +46,12 @@ internal/
     hook_jobs.go      # hook execution metrics
     hooks.go
     kelm.go           # signal.NotifyContext, health & metrics server lifecycle, watch/resync/removal metrics
+    server.go         # HealthServer (/healthz, /readyz) and shared HTTP server lifecycle for health & metrics
   k8s/                # moved from internal/pkg/k8s (+ Finalize NotFound fix)
   logger/             # moved from internal/pkg/logger
   metrics/            # new package
-    metrics.go        # Registry, Go/Process collectors, Layer A instruments, recorder API
+    metrics.go        # Registry, Go/Process collectors, Layer A instruments, recorder API, Handler()
     collector.go      # Thread-safe live snapshot + custom prometheus.Collector (Layer A gauges + Layer B)
-    server.go         # HealthServer (/healthz, /readyz) and MetricsServer (/metrics) with graceful shutdown
     metrics_test.go
   timer/              # moved from internal/pkg/timer
   version/
@@ -109,6 +109,7 @@ SIGINT / SIGTERM --> signal.NotifyContext(ctx)
     - `kelm_resync_duration_seconds` (Histogram)
     - `kelm_last_resync_timestamp_seconds` (Gauge)
   - Nil-safe recorder methods (`if m == nil { return }`) so existing unit tests and disabled-metrics mode require zero boilerplate.
+  - Exposes `Handler() http.Handler` backed by `promhttp.HandlerFor(registry, promhttp.HandlerOpts{})` so `internal/app` can mount Prometheus scraping onto its metrics HTTP server without `internal/metrics` owning HTTP server lifecycle or health probes.
 - **`collector.go`**:
   - Holds `sync.RWMutex`-protected live snapshot:
     - `envs map[string]EnvSnapshot` (`Name`, `Namespaces []string`, `TTLSeconds float64`, `ExpiresAt time.Time`, `HasPreHooks bool`, `HasPostHooks bool`)
@@ -122,12 +123,13 @@ SIGINT / SIGTERM --> signal.NotifyContext(ctx)
       - `kelm_environment_namespaces{env}` (`float64(len(snap.Namespaces))`)
       - `kelm_environment_info{env, has_pre_hooks, has_post_hooks}` (`1`)
       - `kelm_environment_namespace_info{env, namespace}` (`1`, one per namespace in `snap.Namespaces`)
-- **`server.go`**:
-  - `HealthServer`: `atomic.Bool` `ready`; `GET /healthz` returns `200 ok`; `GET /readyz` returns `200 ok` when `ready.Load()` is true else `503 not ready`.
-  - `MetricsServer`: serves `promhttp.HandlerFor(registry, promhttp.HandlerOpts{})` on configured path (`/metrics`).
-  - Both servers configure `ReadHeaderTimeout` (e.g., `5s`) and shut down gracefully with a bounded shutdown timeout (`5s`) when `ctx` is cancelled.
 
 ### 3. Controller Integration (`internal/app`)
+
+- **`server.go`**:
+  - `HealthServer`: `atomic.Bool` `ready`; `GET /healthz` returns `200 ok`; `GET /readyz` returns `200 ok` when `ready.Load()` is true else `503 not ready`.
+  - Shared HTTP server runner used for both the always-on health listener (`:8081`) and the optional metrics listener (`:9090`, mounting `metrics.Handler()` on `/metrics`).
+  - Configures `ReadHeaderTimeout` (e.g., `5s`) and shuts down gracefully with a bounded shutdown timeout (`5s`) when `ctx` is cancelled.
 
 - **`config.go`**:
   - Add `observabilityConfig`:
@@ -254,6 +256,6 @@ Backward-compatible in-place `helm upgrade --install kelm ./deploy/helm`:
 
 ## Verification
 
-- Run `go test -race ./...` covering `internal/k8s` (`Finalize` `NotFound` fix), `internal/metrics` (Layer A, Layer B toggle, disappearance of deleted env series, `/healthz`, `/readyz`, `/metrics`), and `internal/app` (config validation, graceful shutdown, watch/resync/deletion/hook instrumentation).
+- Run `go test -race ./...` covering `internal/k8s` (`Finalize` `NotFound` fix), `internal/metrics` (Layer A, Layer B toggle, disappearance of deleted env series, `Handler()` `/metrics`), and `internal/app` (config validation, `/healthz`, `/readyz`, HTTP server graceful shutdown, controller shutdown, watch/resync/deletion/hook instrumentation).
 - Validate `deploy/helm/dashboards/kelm.json` is valid JSON referencing the exact exported metric names.
 - Run `helm lint ./deploy/helm` and `helm template` across 3 matrices: default values, `metrics.enabled=false`, and `metrics.serviceMonitor.enabled=true` + `metrics.grafanaDashboard.enabled=true` + `metrics.podAnnotations`.

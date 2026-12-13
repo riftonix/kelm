@@ -21,6 +21,31 @@ retryDelay: "1h"
 watchRetryDelay: "10s"
 resyncInterval: "5m"
 
+health:
+  port: 8081
+
+metrics:
+  enabled: true
+  port: 9090
+  path: /metrics
+  perEnvEnabled: true
+  podAnnotations: {}
+  service:
+    type: ClusterIP
+    annotations: {}
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: ""
+    namespace: ""
+    labels: {}
+  grafanaDashboard:
+    enabled: false
+    namespace: ""
+    folderAnnotation: ""
+    labels:
+      grafana_dashboard: "1"
+
 microservice:
   envs:
     IGNORED_NAMESPACES: >
