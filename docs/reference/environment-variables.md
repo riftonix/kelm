@@ -12,5 +12,9 @@ Kelm reads runtime configuration from environment variables. The Helm chart maps
 | `RETRY_DELAY` | `1h` | Delay before retrying a failed namespace deletion. Must be a positive Go duration. |
 | `WATCH_RETRY_DELAY` | `10s` | Delay before reconnecting a failed or closed Kubernetes namespace watch. Must be a positive Go duration. |
 | `RESYNC_INTERVAL` | `5m` | Interval for periodic resync of managed namespaces. Must be a positive Go duration. |
+| `HEALTH_ADDR` | `:8081` | Listen address (`host:port`) for the always-on `/healthz` and `/readyz` HTTP server. |
+| `METRICS_ENABLED` | `true` | Enables the Prometheus `/metrics` HTTP server (`true` or `false`). |
+| `METRICS_ADDR` | `:9090` | Listen address (`host:port`) for the Prometheus `/metrics` HTTP server. Must not collide with `HEALTH_ADDR` when `METRICS_ENABLED=true`. |
+| `METRICS_PER_ENV_ENABLED` | `true` | Enables pull-based per-environment Layer B metrics (`true` or `false`). |
 
-Invalid duration values are logged and replaced with defaults. Invalid hook retries or deadlines reject controller startup. An empty runner ServiceAccount also rejects startup when hooks are enabled.
+Invalid duration values are logged and replaced with defaults. Invalid hook retries or deadlines reject controller startup, as does an empty runner ServiceAccount when hooks are enabled. Invalid boolean values, malformed `HEALTH_ADDR`/`METRICS_ADDR` addresses, or colliding health and metrics addresses when `METRICS_ENABLED=true` also reject controller startup. See [Metrics, Health Probes, and Grafana Dashboard](metrics.md) for exported metrics and endpoints.

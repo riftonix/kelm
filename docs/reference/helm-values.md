@@ -44,3 +44,32 @@ The chart grants the controller only `create` and `get` on Jobs in `kelm`, and o
 | Value | Default | Description |
 |---|---|---|
 | `microservice.envs.IGNORED_NAMESPACES` | `default,kube-system,kube-node-lease,kube-public,cert-manager` | Comma-separated namespace ignore list passed to the operator. |
+
+## Health Probes
+
+| Value | Default | Description |
+|---|---|---|
+| `health.port` | `8081` | Container port used for `livenessProbe` (`/healthz`) and `readinessProbe` (`/readyz`). Always enabled regardless of `metrics.enabled`. |
+
+## Metrics and Monitoring
+
+| Value | Default | Description |
+|---|---|---|
+| `metrics.enabled` | `true` | Enable the Prometheus `/metrics` listener, container port, and metrics `Service`. |
+| `metrics.port` | `9090` | Container and `Service` port for Prometheus scraping. |
+| `metrics.path` | `/metrics` | Scrape path configured on the optional `ServiceMonitor`. |
+| `metrics.perEnvEnabled` | `true` | Export pull-based per-environment Layer B metrics (`METRICS_PER_ENV_ENABLED`). |
+| `metrics.podAnnotations` | `{}` | Optional pod template annotations (for example `prometheus.io/scrape`, `prometheus.io/port`, `prometheus.io/path`). |
+| `metrics.service.type` | `ClusterIP` | Kubernetes `Service` type for the metrics endpoint. |
+| `metrics.service.annotations` | `{}` | Optional annotations applied to the metrics `Service`. |
+| `metrics.serviceMonitor.enabled` | `false` | Render a Prometheus Operator `monitoring.coreos.com/v1` `ServiceMonitor` (requires `metrics.enabled=true`). |
+| `metrics.serviceMonitor.interval` | `30s` | Scrape interval for the `ServiceMonitor`. |
+| `metrics.serviceMonitor.scrapeTimeout` | `""` | Optional scrape timeout for the `ServiceMonitor`. |
+| `metrics.serviceMonitor.namespace` | `""` | Optional target namespace for the `ServiceMonitor` (defaults to release namespace). |
+| `metrics.serviceMonitor.labels` | `{}` | Additional labels applied to the `ServiceMonitor` (for example `release: kube-prometheus-stack`). |
+| `metrics.grafanaDashboard.enabled` | `false` | Render a Grafana sidecar `ConfigMap` containing `deploy/helm/dashboards/kelm.json`. |
+| `metrics.grafanaDashboard.namespace` | `""` | Optional target namespace for the dashboard `ConfigMap` (defaults to release namespace). |
+| `metrics.grafanaDashboard.folderAnnotation` | `""` | Optional `grafana_folder` annotation value for Grafana sidecar folder placement. |
+| `metrics.grafanaDashboard.labels` | `{grafana_dashboard: "1"}` | Labels applied to the dashboard `ConfigMap` for Grafana sidecar auto-discovery. |
+
+See [Metrics, Health Probes, and Grafana Dashboard](metrics.md) for the full metric reference and PromQL prerequisites.

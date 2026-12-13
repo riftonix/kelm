@@ -9,6 +9,7 @@
 - **Webooks support:** No constant polling, kelm reacts only to webhooks
 - **Kubernetes Native:** Integrates with Kubernetes using standard labels and annotations.
 - **Removal hooks** *(experimental):* Run deployment-defined Kubernetes Jobs before and after environment removal.
+- **Observability & Probes:** Exposes always-on `/healthz` & `/readyz` probes (`:8081`), two-layer Prometheus `/metrics` (`:9090`), optional `ServiceMonitor`, and a bundled 16:9 Grafana dashboard.
 
 ## Getting Started
 
@@ -98,6 +99,10 @@ The runner must be different from the controller ServiceAccount. Only trusted de
 | `retryDelay` | `RETRY_DELAY` | `1h` | Retry interval after a failed namespace deletion. |
 | `watchRetryDelay` | `WATCH_RETRY_DELAY` | `10s` | Delay before reconnecting a closed namespace watch. |
 | `resyncInterval` | `RESYNC_INTERVAL` | `5m` | Interval for periodic managed namespace resync. |
+| `health.port` | `HEALTH_ADDR` | `8081` / `:8081` | Always-on HTTP port for `/healthz` and `/readyz` probes. |
+| `metrics.enabled` | `METRICS_ENABLED` | `true` | Enable the Prometheus `/metrics` server and `Service`. |
+| `metrics.port` | `METRICS_ADDR` | `9090` / `:9090` | HTTP port for Prometheus `/metrics` scraping. |
+| `metrics.perEnvEnabled` | `METRICS_PER_ENV_ENABLED` | `true` | Enable pull-based per-environment Layer B metrics. |
 
 Pre-removal steps run in declaration order, followed by the existing namespace deletion path. Post-removal steps run only after all target namespaces are gone. A failed or uncertain step skips the rest of its phase; pre-removal failure does not prevent namespace deletion. Independent environment groups can run hooks concurrently.
 
@@ -139,7 +144,7 @@ go test ./...
 
 ## Documentation
 
-Detailed documentation is available in [`docs/`](docs/README.md).
+Detailed documentation is available in [`docs/`](docs/README.md), including [Metrics, Health Probes, and Grafana Dashboard](docs/reference/metrics.md).
 
 ## License
 

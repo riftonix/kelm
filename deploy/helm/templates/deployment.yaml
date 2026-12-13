@@ -15,12 +15,40 @@ spec:
     metadata:
       labels:
         {{- include "kelm.selectorLabels" . | nindent 8 }}
+      {{- with .Values.metrics.podAnnotations }}
+      {{- $annotations := . }}
+      annotations:
+        {{- range $key := keys $annotations | sortAlpha }}
+        {{ $key }}: {{ index $annotations $key | quote }}
+        {{- end }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "kelm.serviceAccountName" . }}
       containers:
         - name: {{ .Chart.Name }}
           image: "{{ .Values.image.registry }}/{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.health.port }}
+              protocol: TCP
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 2
+            periodSeconds: 5
           {{- $microservice := .Values.microservice | default dict }}
           {{- with $microservice.command }}
           command:
@@ -46,5 +74,13 @@ spec:
               value: {{ .Values.watchRetryDelay | quote }}
             - name: RESYNC_INTERVAL
               value: {{ .Values.resyncInterval | quote }}
+            - name: HEALTH_ADDR
+              value: {{ printf ":%v" .Values.health.port | quote }}
+            - name: METRICS_ENABLED
+              value: {{ .Values.metrics.enabled | quote }}
+            - name: METRICS_ADDR
+              value: {{ printf ":%v" .Values.metrics.port | quote }}
+            - name: METRICS_PER_ENV_ENABLED
+              value: {{ .Values.metrics.perEnvEnabled | quote }}
           resources:
             {{- toYaml (.Values.resources | default dict) | nindent 12 }}

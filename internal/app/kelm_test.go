@@ -389,4 +389,3 @@ func TestRunControllerMetricsDisabledKeepsHealthProbesActive(t *testing.T) {
 		t.Fatal("timed out waiting for shutdown")
 	}
 }
-
