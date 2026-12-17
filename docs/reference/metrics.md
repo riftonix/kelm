@@ -48,7 +48,7 @@ When `METRICS_PER_ENV_ENABLED=true` (default), Kelm serves live per-environment 
 
 Each active environment produces `4 + N` active time series in Layer B (where `N` is the number of namespaces in the environment). Because Layer B uses pull-based collection, completed environments never accumulate dead series in Kelm.
 
-In clusters with thousands of concurrent environments where per-environment series are unnecessary, set `METRICS_PER_ENV_ENABLED=false` (or Helm value `metrics.perEnvEnabled=false`). All Layer A operational metrics remain available.
+In clusters with thousands of concurrent environments where per-environment series are unnecessary, set `METRICS_PER_ENV_ENABLED=false` (Helm value `deployments.controller.containers.kelm.env.METRICS_PER_ENV_ENABLED="false"`). All Layer A operational metrics remain available.
 
 ## Per-Environment Resource Usage via PromQL Joins
 
@@ -57,17 +57,17 @@ Kelm intentionally does not expand its Kubernetes RBAC to read Pods or `metrics.
 - **`kube-state-metrics`**: `kube_pod_container_resource_requests` and `kube_pod_container_resource_limits`
 - **kubelet `cAdvisor`**: `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes`
 
-Example query for per-environment memory usage:
+Example query for per-environment memory usage (single- and multi-cluster compatible):
 
 ```promql
 sum by (env) (
-  container_memory_working_set_bytes{container!="", container!="POD"}
-  * on(namespace) group_left(env)
-  max by (namespace, env) (kelm_environment_namespace_info)
+  container_memory_working_set_bytes{cluster=~"$cluster", container!="", container!="POD"}
+  * on(cluster, namespace) group_left(env)
+  max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~"$cluster"})
 )
 ```
 
-> **Scrape configuration note:** `kelm_environment_namespace_info` emits a `namespace` label containing the managed environment's namespace name. The Helm chart's `ServiceMonitor` enables `honorLabels: true` so Prometheus preserves that label for `on(namespace)` joins while still tagging all other Kelm metrics with the controller's namespace. If you configure scraping manually, enable `honor_labels: true` on the Kelm scrape job.
+> **Scrape configuration note:** `kelm_environment_namespace_info` emits a `namespace` label containing the managed environment's namespace name. Both the Helm chart's VictoriaMetrics `VMServiceScrape` (`nuc-victoria-metrics`) and Prometheus Operator `ServiceMonitor` (`nuc-kube-prometheus-stack`) preconfigure `honorLabels: true` so the scraper preserves that label for `on(cluster, namespace)` joins while still tagging all other Kelm metrics with the controller's namespace. If you configure scraping manually, enable `honor_labels: true` on the Kelm scrape job.
 
 If a cluster does not scrape `kube-state-metrics` or `cAdvisor`, the CPU/RAM columns in the Grafana Live Environments table gracefully display `-` while all Kelm-native panels continue working normally.
 
@@ -75,6 +75,7 @@ If a cluster does not scrape `kube-state-metrics` or `cAdvisor`, the CPU/RAM col
 
 The repository ships a compact 16:9 Grafana dashboard at [`deploy/helm/dashboards/kelm.json`](../../deploy/helm/dashboards/kelm.json) containing:
 
+- **Template Variables**: `datasource`, `cluster` (`All` / `.*` by default, backward-compatible with single-cluster setups that omit a `cluster` label), `namespace`, and `env`.
 - **KPI Stat Strip**: active environments, managed namespaces, active removals, blocked/invalid count, 24h deletions & success rate, and controller version & uptime.
 - **Live Environments Table**: active environments sorted by remaining TTL, LCD TTL remaining progress bar, PromQL-joined CPU/RAM requests/limits/usage, and pre/post hook indicators.
 - **Deletion & Hook Health**: stacked namespace deletions by state, deletion latency quantiles (`p50`/`p95`/`p99`), and hook executions/durations.
@@ -82,12 +83,18 @@ The repository ships a compact 16:9 Grafana dashboard at [`deploy/helm/dashboard
 
 ### Option 1: Automatic Sidecar Provisioning via Helm
 
-Enable the dashboard `ConfigMap` (labeled `grafana_dashboard: "1"` by default) and optional Prometheus Operator `ServiceMonitor`:
+Enable the dashboard `ConfigMap` (labeled `grafana_dashboard: "1"`, default namespace `monitoring`, folder `Kelm`) alongside either VictoriaMetrics `VMServiceScrape` or Prometheus Operator `ServiceMonitor`:
 
 ```sh
-helm upgrade --install kelm ./deploy/helm \
-  --set metrics.serviceMonitor.enabled=true \
-  --set metrics.grafanaDashboard.enabled=true
+# VictoriaMetrics Operator
+helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.0 \
+  --set nuc-victoria-metrics.enabled=true \
+  --set generic.grafanaDashboard.enabled=true
+
+# Prometheus Operator
+helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.0 \
+  --set nuc-kube-prometheus-stack.enabled=true \
+  --set generic.grafanaDashboard.enabled=true
 ```
 
 ### Option 2: Manual Import

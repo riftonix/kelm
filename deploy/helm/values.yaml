@@ -1,58 +1,176 @@
-image:
-  registry: ghcr.io
-  repository: riftonix/kelm
-  pullPolicy: IfNotPresent
-  tag: ""
+nameOverride: kelm
 
-replicaCount: 1
+defaultImage: ghcr.io/riftonix/kelm
+defaultImageTag: ""
+defaultImagePullPolicy: IfNotPresent
 
-serviceAccount:
-  create: true
-  annotations: {}
-  name: ""
-
-hooks:
-  enabled: false
-  serviceAccountName: ""
-  retries: 3
-  activeDeadlineSeconds: 1800
-
-retryDelay: "1h"
-watchRetryDelay: "10s"
-resyncInterval: "5m"
-
-health:
-  port: 8081
-
-metrics:
-  enabled: true
-  port: 9090
-  path: /metrics
-  perEnvEnabled: true
-  podAnnotations: {}
-  service:
-    type: ClusterIP
-    annotations: {}
-  serviceMonitor:
-    enabled: false
-    interval: 30s
-    scrapeTimeout: ""
-    namespace: ""
-    labels: {}
+generic:
   grafanaDashboard:
     enabled: false
-    namespace: ""
-    folderAnnotation: ""
+    namespace: monitoring
+    folderAnnotation: Kelm
     labels:
       grafana_dashboard: "1"
+  hooksRbac:
+    enabled: false
+    namespace: kelm
 
-microservice:
-  envs:
-    IGNORED_NAMESPACES: >
-      default,
-      kube-system,
-      kube-node-lease,
-      kube-public,
-      cert-manager
+serviceAccount:
+  controller:
+    clusterRole:
+      name: "system:controller:namespace-controller"
 
-resources: {}
+deployments:
+  controller:
+    replicas: 1
+    strategy:
+      type: Recreate
+    serviceAccountName: controller
+    containers:
+      kelm:
+        image: ghcr.io/riftonix/kelm
+        imageTag: '{{ .Values.defaultImageTag | default .Chart.AppVersion }}'
+        ports:
+          - name: health
+            containerPort: 8081
+            protocol: TCP
+          - name: metrics
+            containerPort: 9090
+            protocol: TCP
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: health
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: health
+          initialDelaySeconds: 2
+          periodSeconds: 5
+        env:
+          IGNORED_NAMESPACES: >-
+            default,
+            kube-system,
+            kube-node-lease,
+            kube-public,
+            cert-manager
+          HOOKS_ENABLED: "false"
+          HOOKS_SERVICE_ACCOUNT_NAME: ""
+          HOOKS_RETRIES: "3"
+          HOOKS_ACTIVE_DEADLINE_SECONDS: "1800"
+          RETRY_DELAY: "1h"
+          WATCH_RETRY_DELAY: "10s"
+          RESYNC_INTERVAL: "5m"
+          HEALTH_ADDR: ":8081"
+          METRICS_ENABLED: "true"
+          METRICS_ADDR: ":9090"
+          METRICS_PER_ENV_ENABLED: "true"
+
+services:
+  metrics:
+    type: ClusterIP
+    labels:
+      app.kubernetes.io/component: metrics
+    ports:
+      - name: metrics
+        port: 9090
+        targetPort: metrics
+        protocol: TCP
+
+nuc-victoria-metrics:
+  enabled: false
+  vmServiceScrapes:
+    kelm:
+      name: kelm
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: kelm
+            app.kubernetes.io/component: metrics
+        endpoints:
+          - port: metrics
+            path: /metrics
+            interval: 30s
+            honorLabels: true
+
+nuc-kube-prometheus-stack:
+  enabled: false
+  serviceMonitors:
+    placeholder: null
+    kelm:
+      enabled: true
+      name: kelm
+      spec:
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: kelm
+            app.kubernetes.io/component: metrics
+        endpoints:
+          - port: metrics
+            path: /metrics
+            interval: 30s
+            honorLabels: true
+
+extraDeploy:
+  grafanaDashboard: |-
+    {{- if .Values.generic.grafanaDashboard.enabled }}
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: {{ include "helpers.app.fullname" (dict "name" "dashboard" "context" $) }}
+      {{- with .Values.generic.grafanaDashboard.namespace }}
+      namespace: {{ . | quote }}
+      {{- else }}
+      namespace: {{ .Release.Namespace | quote }}
+      {{- end }}
+      labels:
+        {{- include "helpers.app.labels" $ | nindent 4 }}
+        {{- with .Values.generic.grafanaDashboard.labels }}
+        {{- toYaml . | nindent 4 }}
+        {{- end }}
+      {{- with .Values.generic.grafanaDashboard.folderAnnotation }}
+      annotations:
+        grafana_folder: {{ . | quote }}
+      {{- end }}
+    data:
+      kelm.json: |-
+        {{- .Files.Get "dashboards/kelm.json" | nindent 4 }}
+    {{- end }}
+  hooksRbac: |-
+    {{- if .Values.generic.hooksRbac.enabled }}
+    {{- $controller := (.Values.deployments | default dict).controller | default dict }}
+    {{- $saRef := $controller.serviceAccountName | default "controller" }}
+    {{- $saName := $saRef }}
+    {{- if and (kindIs "map" .Values.serviceAccount) (hasKey .Values.serviceAccount $saRef) }}
+    {{- $saName = include "helpers.app.fullname" (dict "name" $saRef "context" $) }}
+    {{- end }}
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: kelm-hook-controller
+      namespace: {{ .Values.generic.hooksRbac.namespace | default .Release.Namespace | quote }}
+      labels:
+        {{- include "helpers.app.labels" $ | nindent 4 }}
+    rules:
+      - apiGroups: ["batch"]
+        resources: ["jobs"]
+        verbs: ["create", "get"]
+    ---
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: kelm-hook-controller
+      namespace: {{ .Values.generic.hooksRbac.namespace | default .Release.Namespace | quote }}
+      labels:
+        {{- include "helpers.app.labels" $ | nindent 4 }}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: kelm-hook-controller
+    subjects:
+      - kind: ServiceAccount
+        name: {{ $saName | quote }}
+        namespace: {{ .Release.Namespace | quote }}
+    {{- end }}

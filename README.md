@@ -9,7 +9,7 @@
 - **Webooks support:** No constant polling, kelm reacts only to webhooks
 - **Kubernetes Native:** Integrates with Kubernetes using standard labels and annotations.
 - **Removal hooks** *(experimental):* Run deployment-defined Kubernetes Jobs before and after environment removal.
-- **Observability & Probes:** Exposes always-on `/healthz` & `/readyz` probes (`:8081`), two-layer Prometheus `/metrics` (`:9090`), optional `ServiceMonitor`, and a bundled 16:9 Grafana dashboard.
+- **Observability & Probes:** Exposes always-on `/healthz` & `/readyz` probes (`:8081`), two-layer Prometheus `/metrics` (`:9090`), optional VictoriaMetrics `VMServiceScrape` and Prometheus `ServiceMonitor`, and a bundled multi-cluster 16:9 Grafana dashboard.
 
 ## Getting Started
 
@@ -37,19 +37,13 @@ Run the operator (requires access to your kubeconfig):
 
 ### Deploy with Helm
 
-Install the published OCI chart from GitHub Container Registry:
+Install the published OCI chart from GitHub Container Registry (repackaged onto `nxs-universal-chart` `3.2.5`):
 
 ```sh
-helm install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.2.3
+helm install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.0
 ```
 
-Or install from the repository root:
-
-```sh
-helm install kelm ./deploy/helm
-```
-
-By default, `image.tag` falls back to `Chart.appVersion`. See the [Helm deployment guide](docs/how-to/deploy-with-helm.md) for hooks, observability, and migration configuration.
+By default, `defaultImageTag` is empty and `deployments.controller.containers.kelm.imageTag` falls back to `Chart.appVersion`. Because `deploy/helm/` stores only the overlay (`Chart.yaml`, `values.yaml`, and `dashboards/kelm.json`), install from the published OCI chart or verify locally via Dagger. See the [Helm deployment guide](docs/how-to/deploy-with-helm.md) for values, hooks, observability, and migration details.
 
 ## Namespace Configuration
 
@@ -84,31 +78,37 @@ Kelm can run deployment-defined commands as Kubernetes Jobs before and after rem
 
 ### Enable Hooks
 
-Create a dedicated runner ServiceAccount in the `kelm` namespace, grant it the permissions required by the hook commands, then enable hooks:
+Create a dedicated runner ServiceAccount in the `kelm` namespace, grant it the permissions required by the hook commands, then enable hooks and the hooks RBAC:
 
 ```sh
-helm install kelm ./deploy/helm \
-  --set hooks.enabled=true \
-  --set hooks.serviceAccountName=zarf-cleanup
+helm install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.0 \
+  --namespace kelm --create-namespace \
+  --set generic.hooksRbac.enabled=true \
+  --set-string deployments.controller.containers.kelm.env.HOOKS_ENABLED=true \
+  --set deployments.controller.containers.kelm.env.HOOKS_SERVICE_ACCOUNT_NAME=zarf-cleanup
 ```
 
 The runner must be different from the controller ServiceAccount. Only trusted deployment identities may be allowed to create managed namespaces or change `kelm.riftonix.io/hooks.pre` and `kelm.riftonix.io/hooks.post`: these annotations can execute container images and commands with the runner's permissions. Use cluster RBAC and admission policy to restrict writes.
 
 ### Configuration
 
-| Value | Env var | Default | Description |
-|---|---|---|---|
-| `hooks.enabled` | `HOOKS_ENABLED` | `false` | Enable experimental Job hooks. An annotated environment is not deleted while hooks are disabled. |
-| `hooks.serviceAccountName` | `HOOKS_SERVICE_ACCOUNT_NAME` | `""` | Existing runner ServiceAccount in `kelm`. Required when hooks are enabled. |
-| `hooks.retries` | `HOOKS_RETRIES` | `3` | Kubernetes Job retry budget for each step. |
-| `hooks.activeDeadlineSeconds` | `HOOKS_ACTIVE_DEADLINE_SECONDS` | `1800` | Deadline for the whole Job, including retries. |
-| `retryDelay` | `RETRY_DELAY` | `1h` | Retry interval after a failed namespace deletion. |
-| `watchRetryDelay` | `WATCH_RETRY_DELAY` | `10s` | Delay before reconnecting a closed namespace watch. |
-| `resyncInterval` | `RESYNC_INTERVAL` | `5m` | Interval for periodic managed namespace resync. |
-| `health.port` | `HEALTH_ADDR` | `8081` / `:8081` | Always-on HTTP port for `/healthz` and `/readyz` probes. |
-| `metrics.enabled` | `METRICS_ENABLED` | `true` | Enable the Prometheus `/metrics` server and `Service`. |
-| `metrics.port` | `METRICS_ADDR` | `9090` / `:9090` | HTTP port for Prometheus `/metrics` scraping. |
-| `metrics.perEnvEnabled` | `METRICS_PER_ENV_ENABLED` | `true` | Enable pull-based per-environment Layer B metrics. |
+All controller environment variables live under `deployments.controller.containers.kelm.env` (map-based override):
+
+| Env var | Default | Description |
+|---|---|---|
+| `HOOKS_ENABLED` | `"false"` | Enable experimental Job hooks. An annotated environment is not deleted while hooks are disabled. |
+| `HOOKS_SERVICE_ACCOUNT_NAME` | `""` | Existing runner ServiceAccount in `kelm`. Required when hooks are enabled. |
+| `HOOKS_RETRIES` | `"3"` | Kubernetes Job retry budget for each step. |
+| `HOOKS_ACTIVE_DEADLINE_SECONDS` | `"1800"` | Deadline for the whole Job, including retries. |
+| `RETRY_DELAY` | `"1h"` | Retry interval after a failed namespace deletion. |
+| `WATCH_RETRY_DELAY` | `"10s"` | Delay before reconnecting a closed namespace watch. |
+| `RESYNC_INTERVAL` | `"5m"` | Interval for periodic managed namespace resync. |
+| `HEALTH_ADDR` | `":8081"` | Always-on HTTP address for `/healthz` and `/readyz` probes. |
+| `METRICS_ENABLED` | `"true"` | Enable the Prometheus `/metrics` listener. |
+| `METRICS_ADDR` | `":9090"` | HTTP address for Prometheus `/metrics` scraping. |
+| `METRICS_PER_ENV_ENABLED` | `"true"` | Enable pull-based per-environment Layer B metrics. |
+
+See [Helm Values](docs/reference/helm-values.md) for the full `nxs-universal-chart` values reference (including `nuc-victoria-metrics`, `nuc-kube-prometheus-stack`, `generic.grafanaDashboard`, and `generic.hooksRbac`).
 
 Pre-removal steps run in declaration order, followed by the existing namespace deletion path. Post-removal steps run only after all target namespaces are gone. A failed or uncertain step skips the rest of its phase; pre-removal failure does not prevent namespace deletion. Independent environment groups can run hooks concurrently.
 

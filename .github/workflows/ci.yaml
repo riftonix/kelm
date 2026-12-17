@@ -13,7 +13,10 @@ env:
   # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/go-ci/v(?<version>.*)$
   GO_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/go-ci@scenarios/go-ci/v0.5.0
   # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/helm-ci/v(?<version>.*)$
-  HELM_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/helm-ci@scenarios/helm-ci/v1.5.0
+  HELM_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/helm-ci@scenarios/helm-ci/v1.6.0
+  # renovate: datasource=docker depName=registry.nixys.io/nuc/nxs-universal-chart versioning=semver
+  BASE_CHART_VERSION: 3.2.5
+  BASE_CHART_URL: registry.nixys.io/nuc/nxs-universal-chart
 
 jobs:
   verify:
@@ -44,7 +47,12 @@ jobs:
         with:
           version: ${{ env.DAGGER_VERSION }}
       - name: Verify Helm chart
-        run: dagger -m "$HELM_CI_SCENARIO" call --source=deploy/helm verify-chart
+        run: |
+          dagger -m "$HELM_CI_SCENARIO" \
+            call \
+            --source=deploy/helm \
+            verify-chart \
+            --base-chart-oci-url="${BASE_CHART_URL}:${BASE_CHART_VERSION}"
 
   ci-passed:
     name: CI Passed
