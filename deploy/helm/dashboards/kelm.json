@@ -260,7 +260,7 @@
           "fields": "",
           "values": false
         },
-        "textMode": "auto"
+        "textMode": "value"
       },
       "targets": [
         {
@@ -414,7 +414,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "^v.*"
+              "options": "/^v/"
             },
             "properties": [
               {
@@ -503,16 +503,88 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Environment"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "active": {
+                        "color": "green",
+                        "index": 0,
+                        "text": "Active"
+                      },
+                      "hooks_disabled": {
+                        "color": "red",
+                        "index": 1
+                      },
+                      "invalid_annotations": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "invalid_hooks": {
+                        "color": "red",
+                        "index": 3
+                      },
+                      "no_targets": {
+                        "color": "red",
+                        "index": 4
+                      },
+                      "protected_namespace": {
+                        "color": "red",
+                        "index": 5
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Namespaces"
             },
             "properties": [
               {
-                "id": "decimals",
-                "value": 0
+                "id": "custom.inspect",
+                "value": false
               },
               {
-                "id": "custom.width",
-                "value": 100
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": false
+                }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 120
               }
             ]
           },
@@ -533,6 +605,23 @@
                 }
               },
               {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "from": -1000000000000,
+                      "result": {
+                        "color": "red",
+                        "index": 0,
+                        "text": "Blocked"
+                      },
+                      "to": -1000000
+                    },
+                    "type": "range"
+                  }
+                ]
+              },
+              {
                 "id": "thresholds",
                 "value": {
                   "mode": "absolute",
@@ -551,6 +640,10 @@
                     }
                   ]
                 }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 105
               }
             ]
           },
@@ -598,13 +691,17 @@
                     }
                   ]
                 }
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 115
               }
             ]
           },
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "^CPU "
+              "options": "/^CPU /"
             },
             "properties": [
               {
@@ -614,18 +711,74 @@
               {
                 "id": "decimals",
                 "value": 2
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 68
               }
             ]
           },
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "^RAM "
+              "options": "/^(RAM|PVC) /"
             },
             "properties": [
               {
                 "id": "unit",
                 "value": "bytes"
+              },
+              {
+                "id": "custom.minWidth",
+                "value": 74
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU Use"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "cpu_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "RAM Use"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "ram_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PVC Use"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "pvc_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^(cpu|ram|pvc)_style$/"
+            },
+            "properties": [
+              {
+                "id": "custom.hideFrom.viz",
+                "value": true
               }
             ]
           }
@@ -663,10 +816,10 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max by (env) (kelm_environment_namespaces{cluster=~\"$cluster\", namespace=~\"$namespace\", env=~\"$env\"})",
+          "expr": "max by (env, namespace) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (env, namespace) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\"})",
           "format": "table",
           "instant": true,
-          "refId": "Namespaces"
+          "refId": "NamespacesList"
         },
         {
           "datasource": {
@@ -674,7 +827,18 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max by (env) (kelm_environment_expiration_timestamp_seconds{cluster=~\"$cluster\", namespace=~\"$namespace\", env=~\"$env\"}) - time()",
+          "expr": "max by (env, reason) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\"}) or label_replace(max by (env) (kelm_environment_info{cluster=~\"$cluster\", namespace=~\"$namespace\", env=~\"$env\"}) unless on(env) max by (env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\"}), \"reason\", \"active\", \"\", \"\")",
+          "format": "table",
+          "instant": true,
+          "refId": "Status"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "(max by (env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\"}) * 0 - 1000000000) or (max by (env) (kelm_environment_expiration_timestamp_seconds{cluster=~\"$cluster\", namespace=~\"$namespace\", env=~\"$env\"}) - time())",
           "format": "table",
           "instant": true,
           "refId": "TimeRemaining"
@@ -696,7 +860,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}))",
+          "expr": "sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"})))",
           "format": "table",
           "instant": true,
           "refId": "CPUReq"
@@ -707,7 +871,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}))",
+          "expr": "sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"})))",
           "format": "table",
           "instant": true,
           "refId": "CPULim"
@@ -718,7 +882,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}))",
+          "expr": "label_replace((sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))) >= 0.90)), \"cpu_style\", \"{\\\"color\\\":\\\"#F2495C\\\"}\", \"\", \"\") or label_replace((sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))) >= 0.75) and ((sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))) < 0.90)), \"cpu_style\", \"{\\\"color\\\":\\\"#FADE2A\\\"}\", \"\", \"\") or label_replace((sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))) < 0.75)), \"cpu_style\", \"{\\\"color\\\":\\\"#73BF69\\\"}\", \"\", \"\") or label_replace((sum by (env) (rate(container_cpu_usage_seconds_total{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"}[5m]) * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) unless ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"cpu\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))), \"cpu_style\", \"{\\\"color\\\":\\\"#73BF69\\\"}\", \"\", \"\")",
           "format": "table",
           "instant": true,
           "refId": "CPUUse"
@@ -729,7 +893,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}))",
+          "expr": "sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"})))",
           "format": "table",
           "instant": true,
           "refId": "RAMReq"
@@ -740,7 +904,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}))",
+          "expr": "sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"})))",
           "format": "table",
           "instant": true,
           "refId": "RAMLim"
@@ -751,7 +915,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}))",
+          "expr": "label_replace((sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))) >= 0.90)), \"ram_style\", \"{\\\"color\\\":\\\"#F2495C\\\"}\", \"\", \"\") or label_replace((sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))) >= 0.75) and ((sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))) < 0.90)), \"ram_style\", \"{\\\"color\\\":\\\"#FADE2A\\\"}\", \"\", \"\") or label_replace((sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))) < 0.75)), \"ram_style\", \"{\\\"color\\\":\\\"#73BF69\\\"}\", \"\", \"\") or label_replace((sum by (env) (container_memory_working_set_bytes{cluster=~\"$cluster\", container!=\"\", container!=\"POD\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) unless ((sum by (env) (kube_pod_container_resource_limits{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0) or (sum by (env) (kube_pod_container_resource_requests{cluster=~\"$cluster\", resource=\"memory\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0))), \"ram_style\", \"{\\\"color\\\":\\\"#73BF69\\\"}\", \"\", \"\")",
           "format": "table",
           "instant": true,
           "refId": "RAMUse"
@@ -762,10 +926,21 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max by (env, has_pre_hooks, has_post_hooks) (kelm_environment_info{cluster=~\"$cluster\", namespace=~\"$namespace\", env=~\"$env\"})",
+          "expr": "sum by (env) (kube_persistentvolumeclaim_resource_requests_storage_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"})))",
           "format": "table",
           "instant": true,
-          "refId": "Hooks"
+          "refId": "PVCReq"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "label_replace((sum by (env) (kubelet_volume_stats_used_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (kubelet_volume_stats_used_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / (sum by (env) (kube_persistentvolumeclaim_resource_requests_storage_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0)) >= 0.90)), \"pvc_style\", \"{\\\"color\\\":\\\"#F2495C\\\"}\", \"\", \"\") or label_replace((sum by (env) (kubelet_volume_stats_used_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (kubelet_volume_stats_used_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / (sum by (env) (kube_persistentvolumeclaim_resource_requests_storage_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0)) >= 0.75) and ((sum by (env) (kubelet_volume_stats_used_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / (sum by (env) (kube_persistentvolumeclaim_resource_requests_storage_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0)) < 0.90)), \"pvc_style\", \"{\\\"color\\\":\\\"#FADE2A\\\"}\", \"\", \"\") or label_replace((sum by (env) (kubelet_volume_stats_used_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) and ((sum by (env) (kubelet_volume_stats_used_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) / (sum by (env) (kube_persistentvolumeclaim_resource_requests_storage_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0)) < 0.75)), \"pvc_style\", \"{\\\"color\\\":\\\"#73BF69\\\"}\", \"\", \"\") or label_replace((sum by (env) (kubelet_volume_stats_used_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) unless (sum by (env) (kube_persistentvolumeclaim_resource_requests_storage_bytes{cluster=~\"$cluster\"} * on(cluster, namespace) group_left(env) (max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~\"$cluster\", env=~\"$env\"}) or max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~\"$cluster\", env=~\"$env\", namespace!=\"\"}))) > 0)), \"pvc_style\", \"{\\\"color\\\":\\\"#73BF69\\\"}\", \"\", \"\")",
+          "format": "table",
+          "instant": true,
+          "refId": "PVCUse"
         }
       ],
       "title": "Live Environments",
@@ -775,39 +950,145 @@
           "options": {}
         },
         {
+          "id": "groupBy",
+          "options": {
+            "fields": {
+              "env": {
+                "aggregations": [],
+                "operation": "groupby"
+              },
+              "reason": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "namespace": {
+                "aggregations": [
+                  "allValues"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #TimeRemaining": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #TTLRemainingPct": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #CPUReq": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #CPULim": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #CPUUse": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "cpu_style": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #RAMReq": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #RAMLim": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #RAMUse": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "ram_style": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #PVCReq": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "Value #PVCUse": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              },
+              "pvc_style": {
+                "aggregations": [
+                  "firstNotNull"
+                ],
+                "operation": "aggregate"
+              }
+            }
+          }
+        },
+        {
           "id": "organize",
           "options": {
-            "excludeByName": {
-              "Time": true,
-              "Value #Hooks": true
-            },
+            "excludeByName": {},
             "indexByName": {
               "env": 0,
-              "Value #Namespaces": 1,
-              "Value #TimeRemaining": 2,
-              "Value #TTLRemainingPct": 3,
-              "Value #CPUReq": 4,
-              "Value #CPULim": 5,
-              "Value #CPUUse": 6,
-              "Value #RAMReq": 7,
-              "Value #RAMLim": 8,
-              "Value #RAMUse": 9,
-              "has_pre_hooks": 10,
-              "has_post_hooks": 11
+              "reason (firstNotNull)": 1,
+              "namespace (allValues)": 2,
+              "Value #TimeRemaining (firstNotNull)": 3,
+              "Value #TTLRemainingPct (firstNotNull)": 4,
+              "Value #CPUReq (firstNotNull)": 5,
+              "Value #CPULim (firstNotNull)": 6,
+              "Value #CPUUse (firstNotNull)": 7,
+              "Value #RAMReq (firstNotNull)": 8,
+              "Value #RAMLim (firstNotNull)": 9,
+              "Value #RAMUse (firstNotNull)": 10,
+              "Value #PVCReq (firstNotNull)": 11,
+              "Value #PVCUse (firstNotNull)": 12,
+              "cpu_style (firstNotNull)": 13,
+              "ram_style (firstNotNull)": 14,
+              "pvc_style (firstNotNull)": 15
             },
             "renameByName": {
-              "Value #CPULim": "CPU Lim",
-              "Value #CPUReq": "CPU Req",
-              "Value #CPUUse": "CPU Use",
-              "Value #Namespaces": "Namespaces",
-              "Value #RAMLim": "RAM Lim",
-              "Value #RAMReq": "RAM Req",
-              "Value #RAMUse": "RAM Use",
-              "Value #TTLRemainingPct": "TTL Remaining %",
-              "Value #TimeRemaining": "Time Remaining",
               "env": "Environment",
-              "has_post_hooks": "Post Hooks",
-              "has_pre_hooks": "Pre Hooks"
+              "reason (firstNotNull)": "Status",
+              "namespace (allValues)": "Namespaces",
+              "Value #TimeRemaining (firstNotNull)": "Time Remaining",
+              "Value #TTLRemainingPct (firstNotNull)": "TTL Remaining %",
+              "Value #CPUReq (firstNotNull)": "CPU Req",
+              "Value #CPULim (firstNotNull)": "CPU Lim",
+              "Value #CPUUse (firstNotNull)": "CPU Use",
+              "Value #RAMReq (firstNotNull)": "RAM Req",
+              "Value #RAMLim (firstNotNull)": "RAM Lim",
+              "Value #RAMUse (firstNotNull)": "RAM Use",
+              "Value #PVCReq (firstNotNull)": "PVC Req",
+              "Value #PVCUse (firstNotNull)": "PVC Use",
+              "cpu_style (firstNotNull)": "cpu_style",
+              "ram_style (firstNotNull)": "ram_style",
+              "pvc_style (firstNotNull)": "pvc_style"
             }
           }
         }
@@ -841,9 +1122,50 @@
             }
           },
           "decimals": 0,
-          "unit": "short"
+          "unit": "short",
+          "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/^deletion p/"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 10
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "group": "B",
+                  "mode": "none"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 6,
@@ -855,7 +1177,8 @@
       "options": {
         "legend": {
           "calcs": [
-            "sum"
+            "max",
+            "lastNotNull"
           ],
           "displayMode": "table",
           "placement": "right",
@@ -873,13 +1196,24 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (state) (increase(kelm_namespace_deletions_total{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (state) (increase(kelm_namespace_deletions_total{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])) > 0",
           "legendFormat": "{{state}}",
           "range": true,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(kelm_namespace_deletion_duration_seconds_bucket{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
+          "legendFormat": "deletion p95",
+          "range": true,
+          "refId": "B"
         }
       ],
-      "title": "Namespace Deletions by State",
+      "title": "Namespace Deletions & Duration",
       "type": "timeseries"
     },
     {
@@ -896,19 +1230,21 @@
             "axisBorderShow": false,
             "axisCenteredZero": false,
             "axisPlacement": "auto",
-            "drawStyle": "line",
-            "fillOpacity": 10,
+            "drawStyle": "bars",
+            "fillOpacity": 80,
             "lineWidth": 2,
             "pointSize": 5,
             "showPoints": "auto"
           },
-          "unit": "s"
+          "unit": "short",
+          "min": 0,
+          "decimals": 0
         },
         "overrides": [
           {
             "matcher": {
               "id": "byRegexp",
-              "options": "^hook "
+              "options": "/ p95$/"
             },
             "properties": [
               {
@@ -917,11 +1253,23 @@
               },
               {
                 "id": "custom.drawStyle",
-                "value": "bars"
+                "value": "line"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 10
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
               },
               {
                 "id": "unit",
-                "value": "short"
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
               }
             ]
           }
@@ -937,10 +1285,11 @@
       "options": {
         "legend": {
           "calcs": [
+            "max",
             "lastNotNull"
           ],
-          "displayMode": "list",
-          "placement": "bottom",
+          "displayMode": "table",
+          "placement": "right",
           "showLegend": true
         },
         "tooltip": {
@@ -955,43 +1304,10 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(kelm_namespace_deletion_duration_seconds_bucket{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
-          "legendFormat": "deletion p50",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(kelm_namespace_deletion_duration_seconds_bucket{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
-          "legendFormat": "deletion p95",
-          "range": true,
-          "refId": "B"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(kelm_namespace_deletion_duration_seconds_bucket{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
-          "legendFormat": "deletion p99",
-          "range": true,
-          "refId": "C"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "editorMode": "code",
-          "expr": "sum by (phase, outcome) (increase(kelm_hook_executions_total{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval]))",
+          "expr": "sum by (phase, outcome) (increase(kelm_hook_executions_total{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])) > 0",
           "legendFormat": "hook {{phase}}/{{outcome}}",
           "range": true,
-          "refId": "D"
+          "refId": "A"
         },
         {
           "datasource": {
@@ -1002,10 +1318,10 @@
           "expr": "histogram_quantile(0.95, sum by (le, phase) (rate(kelm_hook_duration_seconds_bucket{cluster=~\"$cluster\", namespace=~\"$namespace\"}[$__rate_interval])))",
           "legendFormat": "hook {{phase}} p95",
           "range": true,
-          "refId": "E"
+          "refId": "B"
         }
       ],
-      "title": "Deletion Duration & Hook Executions",
+      "title": "Removal Hooks & Duration",
       "type": "timeseries"
     },
     {
@@ -1033,7 +1349,8 @@
                 "fillOpacity": 10,
                 "lineWidth": 2
               },
-              "unit": "ops"
+              "unit": "ops",
+              "min": 0
             },
             "overrides": [
               {
@@ -1059,7 +1376,7 @@
             ]
           },
           "gridPos": {
-            "h": 6,
+            "h": 10,
             "w": 8,
             "x": 0,
             "y": 20
@@ -1067,7 +1384,10 @@
           "id": 11,
           "options": {
             "legend": {
-              "displayMode": "list",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "table",
               "placement": "bottom",
               "showLegend": true
             },
@@ -1118,13 +1438,14 @@
                 "fillOpacity": 10,
                 "lineWidth": 2
               },
-              "unit": "s"
+              "unit": "s",
+              "min": 0
             },
             "overrides": [
               {
                 "matcher": {
                   "id": "byRegexp",
-                  "options": "^resync "
+                  "options": "/^resync (success|error)$/"
                 },
                 "properties": [
                   {
@@ -1140,7 +1461,7 @@
             ]
           },
           "gridPos": {
-            "h": 6,
+            "h": 10,
             "w": 8,
             "x": 8,
             "y": 20
@@ -1148,7 +1469,10 @@
           "id": 12,
           "options": {
             "legend": {
-              "displayMode": "list",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "table",
               "placement": "bottom",
               "showLegend": true
             },
@@ -1210,7 +1534,8 @@
                 "fillOpacity": 10,
                 "lineWidth": 2
               },
-              "unit": "short"
+              "unit": "short",
+              "min": 0
             },
             "overrides": [
               {
@@ -1232,7 +1557,7 @@
             ]
           },
           "gridPos": {
-            "h": 6,
+            "h": 10,
             "w": 8,
             "x": 16,
             "y": 20
@@ -1240,7 +1565,10 @@
           "id": 13,
           "options": {
             "legend": {
-              "displayMode": "list",
+              "calcs": [
+                "lastNotNull"
+              ],
+              "displayMode": "table",
               "placement": "bottom",
               "showLegend": true
             },
@@ -1382,7 +1710,7 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "label_values(kelm_environment_info{cluster=~\"$cluster\", namespace=~\"$namespace\"}, env)",
+        "definition": "label_values({__name__=~\"kelm_environment_namespace_info|kelm_blocked_environment_info\", cluster=~\"$cluster\"}, env)",
         "hide": 0,
         "includeAll": true,
         "label": "Environment",
@@ -1390,7 +1718,7 @@
         "name": "env",
         "options": [],
         "query": {
-          "query": "label_values(kelm_environment_info{cluster=~\"$cluster\", namespace=~\"$namespace\"}, env)",
+          "query": "label_values({__name__=~\"kelm_environment_namespace_info|kelm_blocked_environment_info\", cluster=~\"$cluster\"}, env)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -1402,7 +1730,7 @@
     ]
   },
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
   },
   "timepicker": {},

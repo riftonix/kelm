@@ -72,8 +72,8 @@ func (e Env) toMetricsSnapshot() metrics.EnvSnapshot {
 
 type envCollectionResult struct {
 	Envs              map[string]Env
-	BlockedEnvs       map[string]string
-	InvalidNamespaces map[string]struct{}
+	BlockedEnvs       map[string]metrics.BlockedEnvSnapshot
+	InvalidNamespaces map[string]metrics.InvalidNamespaceSnapshot
 }
 
 func (r envCollectionResult) toMetricsSnapshot() metrics.Snapshot {
@@ -85,6 +85,34 @@ func (r envCollectionResult) toMetricsSnapshot() metrics.Snapshot {
 		Envs:              envs,
 		BlockedEnvs:       r.BlockedEnvs,
 		InvalidNamespaces: r.InvalidNamespaces,
+	}
+}
+
+func invalidNamespaceSnapshot(ns core.Namespace) metrics.InvalidNamespaceSnapshot {
+	envName := ns.Labels["kelm.riftonix.io/env.name"]
+	if envName == "" {
+		envName = ns.Name
+	}
+	return metrics.InvalidNamespaceSnapshot{
+		EnvName:   envName,
+		Namespace: ns.Name,
+	}
+}
+
+func rawEnvNamespaceNames(rawEnv RawEnv) []string {
+	names := make([]string, 0, len(rawEnv.Namespaces))
+	for _, ns := range rawEnv.Namespaces {
+		names = append(names, ns.Name)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+func blockedEnvSnapshot(rawEnv RawEnv, reason string) metrics.BlockedEnvSnapshot {
+	return metrics.BlockedEnvSnapshot{
+		Name:       rawEnv.Name,
+		Reason:     reason,
+		Namespaces: rawEnvNamespaceNames(rawEnv),
 	}
 }
 
@@ -245,8 +273,8 @@ func collectEnvs(client kubernetes.Interface, labelsSet labels.Set) (envCollecti
 	}
 	result := envCollectionResult{
 		Envs:              make(map[string]Env),
-		BlockedEnvs:       make(map[string]string),
-		InvalidNamespaces: make(map[string]struct{}),
+		BlockedEnvs:       make(map[string]metrics.BlockedEnvSnapshot),
+		InvalidNamespaces: make(map[string]metrics.InvalidNamespaceSnapshot),
 	}
 	rawEnvs := make(map[string]RawEnv)
 	for _, ns := range namespaces.Items {
@@ -254,7 +282,7 @@ func collectEnvs(client kubernetes.Interface, labelsSet labels.Set) (envCollecti
 		if err != nil {
 			logrus.Warningf("%v", err)
 			if !isIgnoredNamespace(ns.Name) && ns.Labels["kelm.riftonix.io/managed"] == "true" {
-				result.InvalidNamespaces[ns.Name] = struct{}{}
+				result.InvalidNamespaces[ns.Name] = invalidNamespaceSnapshot(ns)
 			}
 			continue
 		}
@@ -268,25 +296,25 @@ func collectEnvs(client kubernetes.Interface, labelsSet labels.Set) (envCollecti
 		hookPlan, err := decodeHookPlan(rawEnv.hookDeclarations)
 		if err != nil {
 			logrus.Errorf("Invalid hooks for env %q: %v", rawEnv.Name, err)
-			result.BlockedEnvs[rawEnv.Name] = metrics.BlockedReasonInvalidHooks
+			result.BlockedEnvs[rawEnv.Name] = blockedEnvSnapshot(rawEnv, metrics.BlockedReasonInvalidHooks)
 			continue
 		}
 		targets, blockedReason, err := selectRemovalTargets(rawEnv, hookPlan, config)
 		if err != nil {
 			logrus.Errorf("Cannot schedule removal: %v", err)
-			result.BlockedEnvs[rawEnv.Name] = blockedReason
+			result.BlockedEnvs[rawEnv.Name] = blockedEnvSnapshot(rawEnv, blockedReason)
 			continue
 		}
 		if len(targets) == 0 {
 			logrus.Warnf("Env %q has no removable namespaces", rawEnv.Name)
-			result.BlockedEnvs[rawEnv.Name] = metrics.BlockedReasonNoTargets
+			result.BlockedEnvs[rawEnv.Name] = blockedEnvSnapshot(rawEnv, metrics.BlockedReasonNoTargets)
 			continue
 		}
 
 		ttlDuration, err := time.ParseDuration(rawEnv.Ttl)
 		if err != nil {
 			logrus.Warningf("Failed to parse annotations in %s: %v\n", rawEnv.Name, err)
-			result.BlockedEnvs[rawEnv.Name] = metrics.BlockedReasonInvalidAnnotations
+			result.BlockedEnvs[rawEnv.Name] = blockedEnvSnapshot(rawEnv, metrics.BlockedReasonInvalidAnnotations)
 			continue
 		}
 
@@ -302,7 +330,7 @@ func collectEnvs(client kubernetes.Interface, labelsSet labels.Set) (envCollecti
 		if err != nil {
 			// You should not see this log, rawEnvPart already validated
 			logrus.Warningf("Failed to parse annotations in %s: %v\n", rawEnv.Name, err)
-			result.BlockedEnvs[rawEnv.Name] = metrics.BlockedReasonInvalidAnnotations
+			result.BlockedEnvs[rawEnv.Name] = blockedEnvSnapshot(rawEnv, metrics.BlockedReasonInvalidAnnotations)
 			continue
 		}
 		env.ReplenishRatio = rawEnv.ReplenishRatio

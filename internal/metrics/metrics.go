@@ -254,11 +254,11 @@ func (m *Metrics) DeleteEnv(envName string) {
 	m.collector.DeleteEnv(envName)
 }
 
-func (m *Metrics) SetBlockedEnv(envName, reason string) {
+func (m *Metrics) SetBlockedEnv(envName, reason string, namespaces []string) {
 	if m == nil {
 		return
 	}
-	m.collector.SetBlockedEnv(envName, reason)
+	m.collector.SetBlockedEnv(envName, reason, namespaces)
 }
 
 func (m *Metrics) ClearBlockedEnv(envName string) {
@@ -268,11 +268,11 @@ func (m *Metrics) ClearBlockedEnv(envName string) {
 	m.collector.ClearBlockedEnv(envName)
 }
 
-func (m *Metrics) SetInvalidNamespace(namespace string) {
+func (m *Metrics) SetInvalidNamespace(envName, namespace string) {
 	if m == nil {
 		return
 	}
-	m.collector.SetInvalidNamespace(namespace)
+	m.collector.SetInvalidNamespace(envName, namespace)
 }
 
 func (m *Metrics) ClearInvalidNamespace(namespace string) {

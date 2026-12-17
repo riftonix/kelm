@@ -114,6 +114,11 @@ func TestResyncCountdownsRecordsMetrics(t *testing.T) {
 	assertAppGauge(t, families, "kelm_managed_environments", nil, 1)
 	assertAppGauge(t, families, "kelm_managed_namespaces", nil, 1)
 	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonHooksDisabled}, 1)
+	assertAppGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "blocked-env",
+		"namespace": "blocked-ns",
+		"reason":    metrics.BlockedReasonHooksDisabled,
+	}, 1)
 
 	lastResync := metricWithLabels(families["kelm_last_resync_timestamp_seconds"], nil).GetGauge().GetValue()
 	if lastResync <= 0 {
@@ -151,16 +156,60 @@ func TestHandleNamespaceEventUpdatesSnapshotAndBlockedState(t *testing.T) {
 	assertAppGauge(t, families, "kelm_managed_environments", nil, 1)
 	assertAppGauge(t, families, "kelm_environment_namespaces", map[string]string{"env": "preview-1"}, 1)
 
-	// 2. Invalid annotation watch event -> increments invalid_annotations.
+	// 2. Invalid annotation watch event -> increments invalid_annotations and emits blocked env info.
 	badNS := makeNamespace("broken-ns", "broken-env", "not-a-ttl", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true")
 	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Modified, Object: badNS}, m)
 	families = gatherMetricsMap(t, m)
 	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonInvalidAnnotations}, 1)
+	assertAppGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "broken-env",
+		"namespace": "broken-ns",
+		"reason":    metrics.BlockedReasonInvalidAnnotations,
+	}, 1)
 
-	// 3. Deleting the invalid namespace clears invalid_annotations back to 0.
+	// 2b. Invalid managed namespace without env.name falls back to namespace name.
+	noEnvLabelNS := makeNamespace("orphan-ns", "", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true")
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Added, Object: noEnvLabelNS}, m)
+	families = gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonInvalidAnnotations}, 2)
+	assertAppGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "orphan-ns",
+		"namespace": "orphan-ns",
+		"reason":    metrics.BlockedReasonInvalidAnnotations,
+	}, 1)
+
+	// 3. Deleting both invalid namespaces clears invalid_annotations and removes their Layer B series.
 	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Deleted, Object: badNS}, m)
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Deleted, Object: noEnvLabelNS}, m)
 	families = gatherMetricsMap(t, m)
 	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonInvalidAnnotations}, 0)
+	if families["kelm_blocked_environment_info"] != nil {
+		t.Fatalf("expected kelm_blocked_environment_info to disappear after invalid namespaces were deleted")
+	}
+
+	// 3b. Blocked environment added via watch emits per-namespace blocked info, and disappears when deleted.
+	blockedNS := hookedNamespace("blocked-watch-ns", "blocked-watch-env", validPreHooks, "")
+	if _, err := client.CoreV1().Namespaces().Create(context.Background(), blockedNS, meta.CreateOptions{}); err != nil {
+		t.Fatalf("failed to create blocked ns in fake client: %v", err)
+	}
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Added, Object: blockedNS}, m)
+	families = gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonHooksDisabled}, 1)
+	assertAppGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "blocked-watch-env",
+		"namespace": "blocked-watch-ns",
+		"reason":    metrics.BlockedReasonHooksDisabled,
+	}, 1)
+
+	if err := client.CoreV1().Namespaces().Delete(context.Background(), blockedNS.Name, meta.DeleteOptions{}); err != nil {
+		t.Fatalf("failed to delete blocked ns from fake client: %v", err)
+	}
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Deleted, Object: blockedNS}, m)
+	families = gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonHooksDisabled}, 0)
+	if families["kelm_blocked_environment_info"] != nil {
+		t.Fatalf("expected kelm_blocked_environment_info to disappear after blocked env was deleted")
+	}
 
 	// 4. Removing preview-1-api from the cluster and firing Deleted removes preview-1 from snapshot.
 	if err := client.CoreV1().Namespaces().Delete(context.Background(), ns.Name, meta.DeleteOptions{}); err != nil {
@@ -304,6 +353,7 @@ func TestRunControllerLifecycleAndGracefulShutdown(t *testing.T) {
 		"kelm_managed_environments 1",
 		"kelm_managed_namespaces 1",
 		`kelm_blocked_environments{reason="hooks_disabled"} 1`,
+		`kelm_blocked_environment_info{env="blocked-env",namespace="blocked-ns",reason="hooks_disabled"} 1`,
 		`kelm_environment_namespaces{env="preview-1"} 1`,
 		`kelm_watch_events_total{type="ADDED"} 1`,
 		"kelm_watch_reconnects_total 1",

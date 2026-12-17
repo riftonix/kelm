@@ -43,19 +43,20 @@ When `METRICS_PER_ENV_ENABLED=true` (default), Kelm serves live per-environment 
 | `kelm_environment_namespaces` | Gauge | `env` | Number of removable namespaces belonging to the environment. |
 | `kelm_environment_info` | Gauge | `env`, `has_pre_hooks`, `has_post_hooks` | Always `1`; exposes hook presence flags per active environment. |
 | `kelm_environment_namespace_info` | Gauge | `env`, `namespace` | Always `1`; maps each active environment to its managed namespaces for PromQL joins. |
+| `kelm_blocked_environment_info` | Gauge | `env`, `namespace`, `reason` | Always `1`; maps each blocked environment member namespace (or invalid managed namespace with `reason="invalid_annotations"` and `env` falling back to the namespace name when `kelm.riftonix.io/env.name` is missing) to its blocking reason. Disappears immediately on the next scrape once resolved. |
 
 ### Cardinality Guidance
 
-Each active environment produces `4 + N` active time series in Layer B (where `N` is the number of namespaces in the environment). Because Layer B uses pull-based collection, completed environments never accumulate dead series in Kelm.
+Each active environment produces `4 + N` active time series in Layer B (where `N` is the number of namespaces in the environment). Each currently blocked environment or invalid managed namespace adds `1` series per affected `(env, namespace)` pair via `kelm_blocked_environment_info`. Because Layer B uses pull-based collection, completed or resolved entries never accumulate dead series in Kelm.
 
 In clusters with thousands of concurrent environments where per-environment series are unnecessary, set `METRICS_PER_ENV_ENABLED=false` (Helm value `deployments.controller.containers.kelm.env.METRICS_PER_ENV_ENABLED="false"`). All Layer A operational metrics remain available.
 
 ## Per-Environment Resource Usage via PromQL Joins
 
-Kelm intentionally does not expand its Kubernetes RBAC to read Pods or `metrics.k8s.io`. Instead, `kelm_environment_namespace_info{env, namespace}` enables PromQL joins with standard cluster metrics:
+Kelm intentionally does not expand its Kubernetes RBAC to read Pods or `metrics.k8s.io`. Instead, `kelm_environment_namespace_info{env, namespace}` and `kelm_blocked_environment_info{env, namespace, reason}` enable PromQL joins with standard cluster metrics for both active and blocked environments:
 
-- **`kube-state-metrics`**: `kube_pod_container_resource_requests` and `kube_pod_container_resource_limits`
-- **kubelet `cAdvisor`**: `container_cpu_usage_seconds_total` and `container_memory_working_set_bytes`
+- **`kube-state-metrics`**: `kube_pod_container_resource_requests`, `kube_pod_container_resource_limits`, and `kube_persistentvolumeclaim_resource_requests_storage_bytes`
+- **kubelet `cAdvisor` / volume stats**: `container_cpu_usage_seconds_total`, `container_memory_working_set_bytes`, and `kubelet_volume_stats_used_bytes`
 
 Example query for per-environment memory usage (single- and multi-cluster compatible):
 
@@ -63,23 +64,27 @@ Example query for per-environment memory usage (single- and multi-cluster compat
 sum by (env) (
   container_memory_working_set_bytes{cluster=~"$cluster", container!="", container!="POD"}
   * on(cluster, namespace) group_left(env)
-  max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~"$cluster"})
+  (
+    max by (cluster, namespace, env) (kelm_environment_namespace_info{cluster=~"$cluster"})
+    or
+    max by (cluster, namespace, env) (kelm_blocked_environment_info{cluster=~"$cluster", namespace!=""})
+  )
 )
 ```
 
-> **Scrape configuration note:** `kelm_environment_namespace_info` emits a `namespace` label containing the managed environment's namespace name. Both the Helm chart's VictoriaMetrics `VMServiceScrape` (`nuc-victoria-metrics`) and Prometheus Operator `ServiceMonitor` (`nuc-kube-prometheus-stack`) preconfigure `honorLabels: true` so the scraper preserves that label for `on(cluster, namespace)` joins while still tagging all other Kelm metrics with the controller's namespace. If you configure scraping manually, enable `honor_labels: true` on the Kelm scrape job.
+> **Scrape configuration note:** Both `kelm_environment_namespace_info` and `kelm_blocked_environment_info` emit a `namespace` label containing the managed environment's namespace name. Both the Helm chart's VictoriaMetrics `VMServiceScrape` (`nuc-victoria-metrics`) and Prometheus Operator `ServiceMonitor` (`nuc-kube-prometheus-stack`) preconfigure `honorLabels: true` so the scraper preserves that label for `on(cluster, namespace)` joins while still tagging all other Kelm metrics with the controller's namespace. If you configure scraping manually, enable `honor_labels: true` on the Kelm scrape job.
 
-If a cluster does not scrape `kube-state-metrics` or `cAdvisor`, the CPU/RAM columns in the Grafana Live Environments table gracefully display `-` while all Kelm-native panels continue working normally.
+If a cluster does not scrape `kube-state-metrics` or `cAdvisor`, the CPU/RAM/PVC columns in the Grafana Live Environments table gracefully display `-` while all Kelm-native panels continue working normally.
 
 ## Grafana Dashboard Setup
 
-The repository ships a compact 16:9 Grafana dashboard at [`deploy/helm/dashboards/kelm.json`](../../deploy/helm/dashboards/kelm.json) containing:
+The repository ships a compact 16:9 Grafana dashboard at [`deploy/helm/dashboards/kelm.json`](../../deploy/helm/dashboards/kelm.json) (default time range `now-1h`) containing:
 
-- **Template Variables**: `datasource`, `cluster` (`All` / `.*` by default, backward-compatible with single-cluster setups that omit a `cluster` label), `namespace`, and `env`.
-- **KPI Stat Strip**: active environments, managed namespaces, active removals, blocked/invalid count, 24h deletions & success rate, and controller version & uptime.
-- **Live Environments Table**: active environments sorted by remaining TTL, LCD TTL remaining progress bar, PromQL-joined CPU/RAM requests/limits/usage, and pre/post hook indicators.
-- **Deletion & Hook Health**: stacked namespace deletions by state, deletion latency quantiles (`p50`/`p95`/`p99`), and hook executions/durations.
-- **Controller Internals** *(collapsed by default)*: watch events & reconnects, resync age & duration, and Go runtime / controller resource usage.
+- **Template Variables**: `datasource`, `cluster` (`All` / `.*` by default, backward-compatible with single-cluster setups that omit a `cluster` label), `namespace`, and `env` (covering both active and blocked environments).
+- **KPI Stat Strip**: active environments, managed namespaces, active removals, bold numeric blocked/invalid count, 24h deletions & success rate, and controller version & uptime.
+- **Live Environments Table**: blocked/invalid environments pinned to the top with their concrete blocking `Status` reason (`invalid_annotations`, `invalid_hooks`, `hooks_disabled`, `protected_namespace`, `no_targets`), active environments sorted by remaining TTL, uniform single-line `Namespaces` lists, LCD TTL remaining progress bar, and PromQL-joined CPU/RAM/PVC requests, limits, and dynamically threshold-colored usage.
+- **Namespace Deletions & Duration** and **Removal Hooks & Duration**: separate RED panels (`min: 0`, right-side table legends) pairing stacked event bars with `p95` duration lines.
+- **Controller Internals** *(collapsed by default)*: watch events & reconnects, resync health & duration, and Go runtime / controller resource usage.
 
 ### Option 1: Automatic Sidecar Provisioning via Helm
 
@@ -87,12 +92,12 @@ Enable the dashboard `ConfigMap` (labeled `grafana_dashboard: "1"`, default name
 
 ```sh
 # VictoriaMetrics Operator
-helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.0 \
+helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.1 \
   --set nuc-victoria-metrics.enabled=true \
   --set generic.grafanaDashboard.enabled=true
 
 # Prometheus Operator
-helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.0 \
+helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.1 \
   --set nuc-kube-prometheus-stack.enabled=true \
   --set generic.grafanaDashboard.enabled=true
 ```
