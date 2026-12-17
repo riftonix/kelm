@@ -37,13 +37,19 @@ Run the operator (requires access to your kubeconfig):
 
 ### Deploy with Helm
 
-Install the controller chart from the repository root:
+Install the published OCI chart from GitHub Container Registry:
+
+```sh
+helm install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.2.3
+```
+
+Or install from the repository root:
 
 ```sh
 helm install kelm ./deploy/helm
 ```
 
-See the [Helm deployment guide](docs/how-to/deploy-with-helm.md) for hooks and migration configuration.
+By default, `image.tag` falls back to `Chart.appVersion`. See the [Helm deployment guide](docs/how-to/deploy-with-helm.md) for hooks, observability, and migration configuration.
 
 ## Namespace Configuration
 

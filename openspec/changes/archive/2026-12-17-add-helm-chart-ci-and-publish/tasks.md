@@ -16,5 +16,5 @@
 
 ## 4. Documentation and Archive
 
-- [ ] 4.1 Update `docs/reference/helm-values.md`, `docs/how-to/deploy-with-helm.md`, and `README.md` to reflect `image.tag` defaulting to `Chart.appVersion` and OCI installation via `oci://ghcr.io/riftonix/charts/kelm`.
-- [ ] 4.2 Archive this OpenSpec change into `openspec/specs/helm-chart-ci-and-release/spec.md`.
+- [x] 4.1 Update `docs/reference/helm-values.md`, `docs/how-to/deploy-with-helm.md`, and `README.md` to reflect `image.tag` defaulting to `Chart.appVersion` and OCI installation via `oci://ghcr.io/riftonix/charts/kelm`.
+- [x] 4.2 Archive this OpenSpec change into `openspec/specs/helm-chart-ci-and-release/spec.md`.
