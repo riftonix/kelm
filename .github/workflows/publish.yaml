@@ -18,6 +18,8 @@ env:
   DAGGER_VERSION: 0.21.11
   # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/go-ci/v(?<version>.*)$
   GO_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/go-ci@scenarios/go-ci/v0.5.0
+  # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/helm-ci/v(?<version>.*)$
+  HELM_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/helm-ci@scenarios/helm-ci/v1.5.0
 
 jobs:
   publish:
@@ -51,3 +53,31 @@ jobs:
             --registry-login="$GITHUB_ACTOR" \
             --registry-password=env://GITHUB_TOKEN \
             --git-token=env://GITHUB_TOKEN
+
+  publish-helm:
+    name: Publish Helm chart
+    runs-on: ubuntu-latest
+    needs: publish
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Dagger
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: ${{ env.DAGGER_VERSION }}
+      - name: Publish Helm chart
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          dagger -m "$HELM_CI_SCENARIO" \
+            call \
+            --source=. \
+            publish-chart \
+            --chart-source=deploy/helm \
+            --oci-url=ghcr.io/riftonix/charts \
+            --skip-git-tag \
+            --registry-address=ghcr.io \
+            --registry-login="$GITHUB_ACTOR" \
+            --registry-password=env://GITHUB_TOKEN
