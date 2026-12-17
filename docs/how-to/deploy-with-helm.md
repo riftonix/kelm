@@ -4,19 +4,28 @@ Use this guide to install or configure Kelm through the bundled Helm chart.
 
 ## Install with Defaults
 
+Install the published OCI chart from GitHub Container Registry:
+
+```sh
+helm install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.2.3
+```
+
+Or install from a local repository checkout:
+
 ```sh
 helm install kelm ./deploy/helm
 ```
 
-The default release uses image tag `0.2.2`, one controller replica, the `Recreate` Deployment strategy, and disables removal hooks.
+By default, `image.tag` is empty and falls back to `Chart.appVersion` (`0.2.3`), with one controller replica, the `Recreate` Deployment strategy, and removal hooks disabled.
 
 ## Set the Image Version
 
-For an existing 0.2.0 installation, select another compatible image with:
+For an existing 0.2.0+ installation, override the container image tag explicitly with:
 
 ```sh
-helm upgrade --install kelm ./deploy/helm \
-  --set image.tag=0.2.2
+helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm \
+  --version 0.2.3 \
+  --set image.tag=0.2.3
 ```
 
 This command is not a supported migration path from releases before 0.2.0. See [Migrate to 0.2.0](#migrate-to-020).
