@@ -3,6 +3,7 @@ package kelm
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -444,6 +445,7 @@ func TestCollectEnvsReportsBlockedReasons(t *testing.T) {
 		client := fake.NewSimpleClientset(
 			makeNamespace("good-ns", "good-env", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
 			makeNamespace("bad-ttl-ns", "bad-ttl-env", "not-a-duration", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+			makeNamespace("missing-env-ns", "", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
 			hookedNamespace("bad-hooks-ns", "bad-hooks-env", "- name: [", ""),
 			makeNamespace(kelmNamespace, "protected-env", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
 			hookedNamespace("protected-member", "protected-env", validPreHooks, ""),
@@ -456,14 +458,21 @@ func TestCollectEnvsReportsBlockedReasons(t *testing.T) {
 		if _, ok := res.Envs["good-env"]; !ok {
 			t.Errorf("expected good-env to be active")
 		}
-		if _, ok := res.InvalidNamespaces["bad-ttl-ns"]; !ok {
-			t.Errorf("expected bad-ttl-ns in InvalidNamespaces, got %v", res.InvalidNamespaces)
+		wantBadTTL := metrics.InvalidNamespaceSnapshot{EnvName: "bad-ttl-env", Namespace: "bad-ttl-ns"}
+		if got, ok := res.InvalidNamespaces["bad-ttl-ns"]; !ok || got != wantBadTTL {
+			t.Errorf("InvalidNamespaces[bad-ttl-ns] = %+v (ok=%v), want %+v", got, ok, wantBadTTL)
 		}
-		if got := res.BlockedEnvs["bad-hooks-env"]; got != metrics.BlockedReasonInvalidHooks {
-			t.Errorf("bad-hooks-env reason = %q, want %q", got, metrics.BlockedReasonInvalidHooks)
+		wantMissingEnv := metrics.InvalidNamespaceSnapshot{EnvName: "missing-env-ns", Namespace: "missing-env-ns"}
+		if got, ok := res.InvalidNamespaces["missing-env-ns"]; !ok || got != wantMissingEnv {
+			t.Errorf("InvalidNamespaces[missing-env-ns] = %+v (ok=%v), want %+v", got, ok, wantMissingEnv)
 		}
-		if got := res.BlockedEnvs["protected-env"]; got != metrics.BlockedReasonProtectedNamespace {
-			t.Errorf("protected-env reason = %q, want %q", got, metrics.BlockedReasonProtectedNamespace)
+		gotBadHooks := res.BlockedEnvs["bad-hooks-env"]
+		if gotBadHooks.Reason != metrics.BlockedReasonInvalidHooks || !slices.Equal(gotBadHooks.Namespaces, []string{"bad-hooks-ns"}) {
+			t.Errorf("bad-hooks-env = %+v, want reason=%q namespaces=[bad-hooks-ns]", gotBadHooks, metrics.BlockedReasonInvalidHooks)
+		}
+		gotProtected := res.BlockedEnvs["protected-env"]
+		if gotProtected.Reason != metrics.BlockedReasonProtectedNamespace || !slices.Equal(gotProtected.Namespaces, []string{kelmNamespace, "protected-member"}) {
+			t.Errorf("protected-env = %+v, want reason=%q namespaces=[kelm protected-member]", gotProtected, metrics.BlockedReasonProtectedNamespace)
 		}
 	})
 
@@ -478,11 +487,13 @@ func TestCollectEnvsReportsBlockedReasons(t *testing.T) {
 		if err != nil {
 			t.Fatalf("collectEnvs returned error: %v", err)
 		}
-		if got := res.BlockedEnvs["hooks-disabled-env"]; got != metrics.BlockedReasonHooksDisabled {
-			t.Errorf("hooks-disabled-env reason = %q, want %q", got, metrics.BlockedReasonHooksDisabled)
+		gotHooksDisabled := res.BlockedEnvs["hooks-disabled-env"]
+		if gotHooksDisabled.Reason != metrics.BlockedReasonHooksDisabled || !slices.Equal(gotHooksDisabled.Namespaces, []string{"hooked-ns"}) {
+			t.Errorf("hooks-disabled-env = %+v, want reason=%q namespaces=[hooked-ns]", gotHooksDisabled, metrics.BlockedReasonHooksDisabled)
 		}
-		if got := res.BlockedEnvs["no-targets-env"]; got != metrics.BlockedReasonNoTargets {
-			t.Errorf("no-targets-env reason = %q, want %q", got, metrics.BlockedReasonNoTargets)
+		gotNoTargets := res.BlockedEnvs["no-targets-env"]
+		if gotNoTargets.Reason != metrics.BlockedReasonNoTargets || !slices.Equal(gotNoTargets.Namespaces, []string{kelmNamespace}) {
+			t.Errorf("no-targets-env = %+v, want reason=%q namespaces=[kelm]", gotNoTargets, metrics.BlockedReasonNoTargets)
 		}
 	})
 }

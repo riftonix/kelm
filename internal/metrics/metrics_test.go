@@ -229,9 +229,9 @@ func TestMetricsNilSafety(t *testing.T) {
 	m.ReplaceSnapshot(Snapshot{})
 	m.UpsertEnv(EnvSnapshot{Name: "preview-1"})
 	m.DeleteEnv("preview-1")
-	m.SetBlockedEnv("preview-1", BlockedReasonHooksDisabled)
+	m.SetBlockedEnv("preview-1", BlockedReasonHooksDisabled, []string{"preview-1-api"})
 	m.ClearBlockedEnv("preview-1")
-	m.SetInvalidNamespace("broken-ns")
+	m.SetInvalidNamespace("broken-env", "broken-ns")
 	m.ClearInvalidNamespace("broken-ns")
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
@@ -331,10 +331,14 @@ func TestSnapshotCollectorLayerBDisabled(t *testing.T) {
 		TTLSeconds: 3600,
 		ExpiresAt:  time.Unix(1700010000, 0).UTC(),
 	})
+	m.SetBlockedEnv("blocked-1", BlockedReasonInvalidHooks, []string{"blocked-1-api"})
+	m.SetInvalidNamespace("bad-ttl", "bad-ttl-ns")
 
 	families := gatherByName(t, m)
 	assertGauge(t, families, "kelm_managed_environments", nil, 1)
 	assertGauge(t, families, "kelm_managed_namespaces", nil, 2)
+	assertGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": BlockedReasonInvalidHooks}, 1)
+	assertGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": BlockedReasonInvalidAnnotations}, 1)
 
 	for _, layerBName := range []string{
 		"kelm_environment_expiration_timestamp_seconds",
@@ -342,6 +346,7 @@ func TestSnapshotCollectorLayerBDisabled(t *testing.T) {
 		"kelm_environment_namespaces",
 		"kelm_environment_info",
 		"kelm_environment_namespace_info",
+		"kelm_blocked_environment_info",
 	} {
 		if families[layerBName] != nil {
 			t.Fatalf("expected Layer B metric %q to be omitted when PerEnvEnabled=false", layerBName)
@@ -359,19 +364,41 @@ func TestSnapshotCollectorBlockedReasonsAndZeroing(t *testing.T) {
 	}
 
 	// Populate all five blocked reasons via ReplaceSnapshot.
+	blockedHookNamespaces := []string{"env-bad-hooks-db", "env-bad-hooks-api", "env-bad-hooks-api"}
 	m.ReplaceSnapshot(Snapshot{
-		BlockedEnvs: map[string]string{
-			"env-bad-hooks":    BlockedReasonInvalidHooks,
-			"env-hooks-off-1":  BlockedReasonHooksDisabled,
-			"env-hooks-off-2":  BlockedReasonHooksDisabled,
-			"env-protected-ns": BlockedReasonProtectedNamespace,
-			"env-empty":        BlockedReasonNoTargets,
+		BlockedEnvs: map[string]BlockedEnvSnapshot{
+			"env-bad-hooks": {
+				Name:       "env-bad-hooks",
+				Reason:     BlockedReasonInvalidHooks,
+				Namespaces: blockedHookNamespaces,
+			},
+			"env-hooks-off-1": {
+				Name:       "env-hooks-off-1",
+				Reason:     BlockedReasonHooksDisabled,
+				Namespaces: []string{"env-hooks-off-1-ns"},
+			},
+			"env-hooks-off-2": {
+				Name:       "env-hooks-off-2",
+				Reason:     BlockedReasonHooksDisabled,
+				Namespaces: []string{"env-hooks-off-2-ns"},
+			},
+			"env-protected-ns": {
+				Name:       "env-protected-ns",
+				Reason:     BlockedReasonProtectedNamespace,
+				Namespaces: []string{"kelm", "env-protected-app"},
+			},
+			"env-empty": {
+				Name:   "env-empty",
+				Reason: BlockedReasonNoTargets,
+			},
 		},
-		InvalidNamespaces: map[string]struct{}{
-			"broken-ns-1": {},
-			"broken-ns-2": {},
+		InvalidNamespaces: map[string]InvalidNamespaceSnapshot{
+			"broken-ns-1": {EnvName: "broken-env-1", Namespace: "broken-ns-1"},
+			"broken-ns-2": {Namespace: "broken-ns-2"}, // empty EnvName falls back to Namespace
 		},
 	})
+	// Mutate caller slice to verify defensive copy.
+	blockedHookNamespaces[0] = "mutated-ns"
 
 	families = gatherByName(t, m)
 	assertGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": BlockedReasonInvalidAnnotations}, 2)
@@ -379,6 +406,47 @@ func TestSnapshotCollectorBlockedReasonsAndZeroing(t *testing.T) {
 	assertGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": BlockedReasonHooksDisabled}, 2)
 	assertGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": BlockedReasonProtectedNamespace}, 1)
 	assertGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": BlockedReasonNoTargets}, 1)
+
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "env-bad-hooks",
+		"namespace": "env-bad-hooks-api",
+		"reason":    BlockedReasonInvalidHooks,
+	}, 1)
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "env-bad-hooks",
+		"namespace": "env-bad-hooks-db",
+		"reason":    BlockedReasonInvalidHooks,
+	}, 1)
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "env-hooks-off-1",
+		"namespace": "env-hooks-off-1-ns",
+		"reason":    BlockedReasonHooksDisabled,
+	}, 1)
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "env-protected-ns",
+		"namespace": "kelm",
+		"reason":    BlockedReasonProtectedNamespace,
+	}, 1)
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "env-protected-ns",
+		"namespace": "env-protected-app",
+		"reason":    BlockedReasonProtectedNamespace,
+	}, 1)
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "env-empty",
+		"namespace": "",
+		"reason":    BlockedReasonNoTargets,
+	}, 1)
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "broken-env-1",
+		"namespace": "broken-ns-1",
+		"reason":    BlockedReasonInvalidAnnotations,
+	}, 1)
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "broken-ns-2",
+		"namespace": "broken-ns-2",
+		"reason":    BlockedReasonInvalidAnnotations,
+	}, 1)
 
 	// Upserting a previously blocked env clears its blocked status automatically.
 	m.UpsertEnv(EnvSnapshot{
@@ -399,12 +467,20 @@ func TestSnapshotCollectorBlockedReasonsAndZeroing(t *testing.T) {
 	for _, reason := range knownBlockedReasons {
 		assertGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": reason}, 0)
 	}
+	if families["kelm_blocked_environment_info"] != nil {
+		t.Fatalf("expected kelm_blocked_environment_info to be omitted once all blocked entries are resolved")
+	}
 
-	// Moving an active env to blocked removes it from active envs.
-	m.SetBlockedEnv("env-bad-hooks", BlockedReasonHooksDisabled)
+	// Moving an active env to blocked removes it from active envs and emits blocked info.
+	m.SetBlockedEnv("env-bad-hooks", BlockedReasonHooksDisabled, []string{"env-bad-hooks-app"})
 	families = gatherByName(t, m)
 	assertGauge(t, families, "kelm_managed_environments", nil, 0)
 	assertGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": BlockedReasonHooksDisabled}, 1)
+	assertGauge(t, families, "kelm_blocked_environment_info", map[string]string{
+		"env":       "env-bad-hooks",
+		"namespace": "env-bad-hooks-app",
+		"reason":    BlockedReasonHooksDisabled,
+	}, 1)
 }
 
 func TestSnapshotCollectorConcurrentAccess(t *testing.T) {
@@ -422,8 +498,8 @@ func TestSnapshotCollectorConcurrentAccess(t *testing.T) {
 					TTLSeconds: 1800,
 					ExpiresAt:  time.Now().Add(time.Minute),
 				})
-				m.SetBlockedEnv("preview-2", BlockedReasonHooksDisabled)
-				m.SetInvalidNamespace("bad-ns")
+				m.SetBlockedEnv("preview-2", BlockedReasonHooksDisabled, []string{"preview-2-ns"})
+				m.SetInvalidNamespace("bad-env", "bad-ns")
 				m.ClearInvalidNamespace("bad-ns")
 				m.DeleteEnv("preview-2")
 				if id == 0 {

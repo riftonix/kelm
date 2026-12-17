@@ -28,12 +28,27 @@ type EnvSnapshot struct {
 	HasPostHooks bool
 }
 
+// BlockedEnvSnapshot captures a blocked environment group and its member
+// namespaces for pull-based Prometheus collection.
+type BlockedEnvSnapshot struct {
+	Name       string
+	Reason     string
+	Namespaces []string
+}
+
+// InvalidNamespaceSnapshot captures a managed namespace rejected during
+// annotation/label validation.
+type InvalidNamespaceSnapshot struct {
+	EnvName   string
+	Namespace string
+}
+
 // Snapshot holds a full discovery view of active environments, blocked
 // environments by reason, and namespaces rejected due to invalid annotations.
 type Snapshot struct {
 	Envs              map[string]EnvSnapshot
-	BlockedEnvs       map[string]string
-	InvalidNamespaces map[string]struct{}
+	BlockedEnvs       map[string]BlockedEnvSnapshot
+	InvalidNamespaces map[string]InvalidNamespaceSnapshot
 }
 
 type snapshotCollector struct {
@@ -41,8 +56,8 @@ type snapshotCollector struct {
 
 	mu                sync.RWMutex
 	envs              map[string]EnvSnapshot
-	blockedEnvs       map[string]string
-	invalidNamespaces map[string]struct{}
+	blockedEnvs       map[string]BlockedEnvSnapshot
+	invalidNamespaces map[string]InvalidNamespaceSnapshot
 
 	managedEnvironmentsDesc *prometheus.Desc
 	managedNamespacesDesc   *prometheus.Desc
@@ -53,14 +68,15 @@ type snapshotCollector struct {
 	envNamespacesDesc          *prometheus.Desc
 	envInfoDesc                *prometheus.Desc
 	envNamespaceInfoDesc       *prometheus.Desc
+	blockedEnvInfoDesc         *prometheus.Desc
 }
 
 func newSnapshotCollector(perEnvEnabled bool) *snapshotCollector {
 	return &snapshotCollector{
 		perEnvEnabled:     perEnvEnabled,
 		envs:              make(map[string]EnvSnapshot),
-		blockedEnvs:       make(map[string]string),
-		invalidNamespaces: make(map[string]struct{}),
+		blockedEnvs:       make(map[string]BlockedEnvSnapshot),
+		invalidNamespaces: make(map[string]InvalidNamespaceSnapshot),
 		managedEnvironmentsDesc: prometheus.NewDesc(
 			"kelm_managed_environments",
 			"Current number of active managed environments.",
@@ -109,6 +125,12 @@ func newSnapshotCollector(perEnvEnabled bool) *snapshotCollector {
 			[]string{"env", "namespace"},
 			nil,
 		),
+		blockedEnvInfoDesc: prometheus.NewDesc(
+			"kelm_blocked_environment_info",
+			"Blocked environment or invalid managed namespace with its blocking reason for PromQL joins.",
+			[]string{"env", "namespace", "reason"},
+			nil,
+		),
 	}
 }
 
@@ -121,23 +143,32 @@ func (c *snapshotCollector) ReplaceAll(snapshot Snapshot) {
 		envs[env.Name] = cloneEnvSnapshot(env)
 	}
 
-	blockedEnvs := make(map[string]string, len(snapshot.BlockedEnvs))
-	for envName, reason := range snapshot.BlockedEnvs {
-		if envName == "" || !isKnownBlockedReason(reason) {
+	blockedEnvs := make(map[string]BlockedEnvSnapshot, len(snapshot.BlockedEnvs))
+	for envName, blocked := range snapshot.BlockedEnvs {
+		if blocked.Name == "" {
+			blocked.Name = envName
+		}
+		if blocked.Name == "" || !isKnownBlockedReason(blocked.Reason) {
 			continue
 		}
-		if _, active := envs[envName]; active {
+		if _, active := envs[blocked.Name]; active {
 			continue
 		}
-		blockedEnvs[envName] = reason
+		blockedEnvs[blocked.Name] = cloneBlockedEnvSnapshot(blocked)
 	}
 
-	invalidNamespaces := make(map[string]struct{}, len(snapshot.InvalidNamespaces))
-	for ns := range snapshot.InvalidNamespaces {
-		if ns == "" {
+	invalidNamespaces := make(map[string]InvalidNamespaceSnapshot, len(snapshot.InvalidNamespaces))
+	for ns, entry := range snapshot.InvalidNamespaces {
+		if entry.Namespace == "" {
+			entry.Namespace = ns
+		}
+		if entry.Namespace == "" {
 			continue
 		}
-		invalidNamespaces[ns] = struct{}{}
+		if entry.EnvName == "" {
+			entry.EnvName = entry.Namespace
+		}
+		invalidNamespaces[entry.Namespace] = entry
 	}
 
 	c.mu.Lock()
@@ -170,14 +201,19 @@ func (c *snapshotCollector) DeleteEnv(envName string) {
 	c.mu.Unlock()
 }
 
-func (c *snapshotCollector) SetBlockedEnv(envName, reason string) {
+func (c *snapshotCollector) SetBlockedEnv(envName, reason string, namespaces []string) {
 	if envName == "" || !isKnownBlockedReason(reason) {
 		return
 	}
+	cloned := cloneBlockedEnvSnapshot(BlockedEnvSnapshot{
+		Name:       envName,
+		Reason:     reason,
+		Namespaces: namespaces,
+	})
 
 	c.mu.Lock()
 	delete(c.envs, envName)
-	c.blockedEnvs[envName] = reason
+	c.blockedEnvs[envName] = cloned
 	c.mu.Unlock()
 }
 
@@ -191,13 +227,19 @@ func (c *snapshotCollector) ClearBlockedEnv(envName string) {
 	c.mu.Unlock()
 }
 
-func (c *snapshotCollector) SetInvalidNamespace(namespace string) {
+func (c *snapshotCollector) SetInvalidNamespace(envName, namespace string) {
 	if namespace == "" {
 		return
 	}
+	if envName == "" {
+		envName = namespace
+	}
 
 	c.mu.Lock()
-	c.invalidNamespaces[namespace] = struct{}{}
+	c.invalidNamespaces[namespace] = InvalidNamespaceSnapshot{
+		EnvName:   envName,
+		Namespace: namespace,
+	}
 	c.mu.Unlock()
 }
 
@@ -222,6 +264,7 @@ func (c *snapshotCollector) Describe(ch chan<- *prometheus.Desc) {
 		ch <- c.envNamespacesDesc
 		ch <- c.envInfoDesc
 		ch <- c.envNamespaceInfoDesc
+		ch <- c.blockedEnvInfoDesc
 	}
 }
 
@@ -240,9 +283,24 @@ func (c *snapshotCollector) Collect(ch chan<- prometheus.Metric) {
 		blockedCounts[reason] = 0
 	}
 	blockedCounts[BlockedReasonInvalidAnnotations] += len(c.invalidNamespaces)
-	for _, reason := range c.blockedEnvs {
-		if _, ok := blockedCounts[reason]; ok {
-			blockedCounts[reason]++
+
+	var (
+		blockedEnvs       []BlockedEnvSnapshot
+		invalidNamespaces []InvalidNamespaceSnapshot
+	)
+	if c.perEnvEnabled {
+		blockedEnvs = make([]BlockedEnvSnapshot, 0, len(c.blockedEnvs))
+		invalidNamespaces = make([]InvalidNamespaceSnapshot, 0, len(c.invalidNamespaces))
+		for _, entry := range c.invalidNamespaces {
+			invalidNamespaces = append(invalidNamespaces, entry)
+		}
+	}
+	for _, blocked := range c.blockedEnvs {
+		if _, ok := blockedCounts[blocked.Reason]; ok {
+			blockedCounts[blocked.Reason]++
+		}
+		if c.perEnvEnabled {
+			blockedEnvs = append(blockedEnvs, cloneBlockedEnvSnapshot(blocked))
 		}
 	}
 	c.mu.RUnlock()
@@ -307,6 +365,63 @@ func (c *snapshotCollector) Collect(ch chan<- prometheus.Metric) {
 			)
 		}
 	}
+
+	type blockedSeriesKey struct {
+		env       string
+		namespace string
+		reason    string
+	}
+	seenBlocked := make(map[blockedSeriesKey]struct{}, len(blockedEnvs)+len(invalidNamespaces))
+	emitBlocked := func(envName, namespace, reason string) {
+		key := blockedSeriesKey{env: envName, namespace: namespace, reason: reason}
+		if _, exists := seenBlocked[key]; exists {
+			return
+		}
+		seenBlocked[key] = struct{}{}
+		ch <- prometheus.MustNewConstMetric(
+			c.blockedEnvInfoDesc,
+			prometheus.GaugeValue,
+			1,
+			envName,
+			namespace,
+			reason,
+		)
+	}
+
+	for _, blocked := range blockedEnvs {
+		if len(blocked.Namespaces) == 0 {
+			emitBlocked(blocked.Name, "", blocked.Reason)
+			continue
+		}
+		for _, ns := range blocked.Namespaces {
+			emitBlocked(blocked.Name, ns, blocked.Reason)
+		}
+	}
+	for _, entry := range invalidNamespaces {
+		emitBlocked(entry.EnvName, entry.Namespace, BlockedReasonInvalidAnnotations)
+	}
+}
+
+func cloneBlockedEnvSnapshot(blocked BlockedEnvSnapshot) BlockedEnvSnapshot {
+	cloned := blocked
+	if len(blocked.Namespaces) == 0 {
+		cloned.Namespaces = nil
+		return cloned
+	}
+	unique := make([]string, 0, len(blocked.Namespaces))
+	for _, ns := range blocked.Namespaces {
+		if ns == "" {
+			continue
+		}
+		unique = append(unique, ns)
+	}
+	if len(unique) == 0 {
+		cloned.Namespaces = nil
+		return cloned
+	}
+	slices.Sort(unique)
+	cloned.Namespaces = slices.Compact(unique)
+	return cloned
 }
 
 func cloneEnvSnapshot(env EnvSnapshot) EnvSnapshot {

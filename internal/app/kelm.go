@@ -273,7 +273,8 @@ func handleNamespaceEventWithMetrics(client kubernetes.Interface, countdowns *[]
 	if err != nil && !kerrors.IsNotFound(err) {
 		logrus.Warningf("%v", err)
 		if event.Type != watch.Deleted && !isIgnoredNamespace(ns.Name) && ns.Labels["kelm.riftonix.io/managed"] == "true" {
-			m.SetInvalidNamespace(ns.Name)
+			inv := invalidNamespaceSnapshot(*ns)
+			m.SetInvalidNamespace(inv.EnvName, inv.Namespace)
 		}
 		return
 	}
@@ -298,8 +299,8 @@ func handleNamespaceEventWithMetrics(client kubernetes.Interface, countdowns *[]
 		return
 	}
 
-	for badNs := range res.InvalidNamespaces {
-		m.SetInvalidNamespace(badNs)
+	for _, badNs := range res.InvalidNamespaces {
+		m.SetInvalidNamespace(badNs.EnvName, badNs.Namespace)
 	}
 
 	if env, ok := res.Envs[envName]; ok {
@@ -307,8 +308,8 @@ func handleNamespaceEventWithMetrics(client kubernetes.Interface, countdowns *[]
 		startCountdownWithMetrics(client, countdowns, env, int(env.RemainingTtl.Seconds()), m)
 		return
 	}
-	if reason, blocked := res.BlockedEnvs[envName]; blocked {
-		m.SetBlockedEnv(envName, reason)
+	if blockedEnv, blocked := res.BlockedEnvs[envName]; blocked {
+		m.SetBlockedEnv(blockedEnv.Name, blockedEnv.Reason, blockedEnv.Namespaces)
 		return
 	}
 	m.DeleteEnv(envName)
