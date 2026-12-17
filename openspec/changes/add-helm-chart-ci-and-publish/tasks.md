@@ -1,18 +1,18 @@
 ## 1. Helm Chart Image Tag Fallback
 
-- [ ] 1.1 Set `image.tag: ""` in `deploy/helm/values.yaml`.
-- [ ] 1.2 Update `deploy/helm/templates/deployment.yaml` to render `{{ .Values.image.tag | default .Chart.AppVersion }}`.
-- [ ] 1.3 Verify `helm lint --strict ./deploy/helm` and `helm template` with both default values and `--set image.tag=custom`.
+- [x] 1.1 Set `image.tag: ""` in `deploy/helm/values.yaml`.
+- [x] 1.2 Update `deploy/helm/templates/deployment.yaml` to render `{{ .Values.image.tag | default .Chart.AppVersion }}`.
+- [x] 1.3 Verify `helm lint --strict ./deploy/helm` and `helm template` with both default values and `--set image.tag=custom`.
 
 ## 2. Go and Helm Version Parity Test
 
-- [ ] 2.1 Add `internal/version/version_test.go` asserting that `version.Current` equals `version` and `appVersion` in `deploy/helm/Chart.yaml`.
-- [ ] 2.2 Run `go test ./...` to confirm the version parity test passes.
+- [x] 2.1 Add `internal/version/version_test.go` asserting that `version.Current` equals `version` and `appVersion` in `deploy/helm/Chart.yaml`.
+- [x] 2.2 Run `go test ./...` to confirm the version parity test passes.
 
 ## 3. GitHub Actions Integration (after `scenarios/helm-ci/v1.5.0` release)
 
-- [ ] 3.1 Add `HELM_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/helm-ci@scenarios/helm-ci/v1.5.0` (with `# renovate:` annotation) and the `verify-helm` job (`dagger -m "$HELM_CI_SCENARIO" call --source=deploy/helm verify-chart`) to `.github/workflows/ci.yaml`, and add `verify-helm` to `ci-passed`.
-- [ ] 3.2 Add `HELM_CI_SCENARIO` (with `# renovate:` annotation) and the `publish-helm` job (`needs: publish`, single `dagger call ... publish-chart --chart-source=deploy/helm --oci-url=ghcr.io/riftonix/charts --skip-git-tag ...`) to `.github/workflows/publish.yaml`.
+- [x] 3.1 Add `HELM_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/helm-ci@scenarios/helm-ci/v1.5.0` (with `# renovate:` annotation) and the `verify-helm` job (`dagger -m "$HELM_CI_SCENARIO" call --source=deploy/helm verify-chart`) to `.github/workflows/ci.yaml`, and add `verify-helm` to `ci-passed`.
+- [x] 3.2 Add `HELM_CI_SCENARIO` (with `# renovate:` annotation) and the `publish-helm` job (`needs: publish`, single `dagger call ... publish-chart --chart-source=deploy/helm --oci-url=ghcr.io/riftonix/charts --skip-git-tag ...`) to `.github/workflows/publish.yaml`.
 
 ## 4. Documentation and Archive
 

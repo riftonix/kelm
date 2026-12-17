@@ -12,6 +12,8 @@ env:
   DAGGER_VERSION: 0.21.11
   # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/go-ci/v(?<version>.*)$
   GO_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/go-ci@scenarios/go-ci/v0.5.0
+  # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/helm-ci/v(?<version>.*)$
+  HELM_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/helm-ci@scenarios/helm-ci/v1.5.0
 
 jobs:
   verify:
@@ -29,13 +31,31 @@ jobs:
       - name: Verify Go application
         run: dagger -m "$GO_CI_SCENARIO" call --source=. verify-app --package=./cmd/kelm
 
+  verify-helm:
+    name: Verify Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Dagger
+        uses: dagger/dagger-for-github@v8.4.1
+        with:
+          version: ${{ env.DAGGER_VERSION }}
+      - name: Verify Helm chart
+        run: dagger -m "$HELM_CI_SCENARIO" call --source=deploy/helm verify-chart
+
   ci-passed:
     name: CI Passed
     runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, verify-helm]
     if: ${{ always() }}
     steps:
       - name: Check verification result
         env:
           VERIFY_RESULT: ${{ needs.verify.result }}
-        run: test "$VERIFY_RESULT" = success
+          VERIFY_HELM_RESULT: ${{ needs.verify-helm.result }}
+        run: |
+          test "$VERIFY_RESULT" = success
+          test "$VERIFY_HELM_RESULT" = success
