@@ -454,8 +454,9 @@
           },
           "editorMode": "code",
           "expr": "time() - max(process_start_time_seconds{cluster=~\"$cluster\", namespace=~\"$namespace\"} and on(cluster, job, instance) kelm_build_info{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "instant": true,
           "legendFormat": "Uptime",
-          "range": true,
+          "range": false,
           "refId": "A"
         },
         {
@@ -465,8 +466,9 @@
           },
           "editorMode": "code",
           "expr": "max by (version, hooks_enabled) (kelm_build_info{cluster=~\"$cluster\", namespace=~\"$namespace\"})",
+          "instant": true,
           "legendFormat": "v{{version}} (hooks={{hooks_enabled}})",
-          "range": true,
+          "range": false,
           "refId": "B"
         }
       ],
@@ -507,8 +509,8 @@
             },
             "properties": [
               {
-                "id": "custom.minWidth",
-                "value": 110
+                "id": "custom.width",
+                "value": 165
               }
             ]
           },
@@ -560,8 +562,8 @@
                 ]
               },
               {
-                "id": "custom.minWidth",
-                "value": 105
+                "id": "custom.width",
+                "value": 110
               }
             ]
           },
@@ -583,8 +585,8 @@
                 }
               },
               {
-                "id": "custom.minWidth",
-                "value": 120
+                "id": "custom.width",
+                "value": 160
               }
             ]
           },
@@ -642,8 +644,8 @@
                 }
               },
               {
-                "id": "custom.minWidth",
-                "value": 105
+                "id": "custom.width",
+                "value": 115
               }
             ]
           },
@@ -713,8 +715,8 @@
                 "value": 2
               },
               {
-                "id": "custom.minWidth",
-                "value": 68
+                "id": "custom.width",
+                "value": 95
               }
             ]
           },
@@ -729,8 +731,8 @@
                 "value": "bytes"
               },
               {
-                "id": "custom.minWidth",
-                "value": 74
+                "id": "custom.width",
+                "value": 105
               }
             ]
           },
@@ -785,7 +787,7 @@
         ]
       },
       "gridPos": {
-        "h": 10,
+        "h": 13,
         "w": 24,
         "x": 0,
         "y": 3
@@ -1171,7 +1173,7 @@
         "h": 6,
         "w": 12,
         "x": 0,
-        "y": 13
+        "y": 16
       },
       "id": 8,
       "options": {
@@ -1279,7 +1281,7 @@
         "h": 6,
         "w": 12,
         "x": 12,
-        "y": 13
+        "y": 16
       },
       "id": 9,
       "options": {
@@ -1330,7 +1332,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 22
       },
       "id": 10,
       "panels": [
@@ -1379,7 +1381,7 @@
             "h": 10,
             "w": 8,
             "x": 0,
-            "y": 20
+            "y": 23
           },
           "id": 11,
           "options": {
@@ -1464,7 +1466,7 @@
             "h": 10,
             "w": 8,
             "x": 8,
-            "y": 20
+            "y": 23
           },
           "id": 12,
           "options": {
@@ -1560,7 +1562,7 @@
             "h": 10,
             "w": 8,
             "x": 16,
-            "y": 20
+            "y": 23
           },
           "id": 13,
           "options": {
