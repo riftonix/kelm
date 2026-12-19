@@ -289,7 +289,11 @@ func TestRunControllerLifecycleAndGracefulShutdown(t *testing.T) {
 	info := <-startedCh
 	<-listStarted
 
-	httpClient := &http.Client{Timeout: 2 * time.Second}
+	httpClient := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: http.DefaultTransport.(*http.Transport).Clone(),
+	}
+	t.Cleanup(httpClient.CloseIdleConnections)
 
 	// Before initial discovery completes: /healthz=200, /readyz=503.
 	resp, err := httpClient.Get("http://" + info.healthAddr + "/healthz")
@@ -364,6 +368,7 @@ func TestRunControllerLifecycleAndGracefulShutdown(t *testing.T) {
 	}
 
 	// Trigger graceful shutdown via context cancellation.
+	httpClient.CloseIdleConnections()
 	cancel()
 	select {
 	case err := <-runErrCh:
