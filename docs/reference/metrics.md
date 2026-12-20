@@ -88,19 +88,7 @@ The repository ships a compact 16:9 Grafana dashboard at [`deploy/helm/dashboard
 
 ### Option 1: Automatic Sidecar Provisioning via Helm
 
-Enable the dashboard `ConfigMap` (labeled `grafana_dashboard: "1"`, default namespace `monitoring`, folder `Kelm`) alongside either VictoriaMetrics `VMServiceScrape` or Prometheus Operator `ServiceMonitor`:
-
-```sh
-# VictoriaMetrics Operator
-helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.1 \
-  --set nuc-victoria-metrics.enabled=true \
-  --set generic.grafanaDashboard.enabled=true
-
-# Prometheus Operator
-helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm --version 0.3.1 \
-  --set nuc-kube-prometheus-stack.enabled=true \
-  --set generic.grafanaDashboard.enabled=true
-```
+Follow the [Helm examples for VictoriaMetrics or Prometheus](../how-to/deploy-with-helm.md#configure-metrics-probes-and-grafana-dashboard). By default the dashboard `ConfigMap` uses namespace `monitoring`, label `grafana_dashboard: "1"`, and folder `Kelm`.
 
 ### Option 2: Manual Import
 

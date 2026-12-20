@@ -18,4 +18,4 @@ If you are new to Kelm, read the docs in this order:
 - [Tutorials](tutorials/getting-started.md): guided first steps.
 - How-to guides: [deploy with Helm](how-to/deploy-with-helm.md) or [run checks and build with Buildpacks](how-to/develop.md).
 - [Reference](reference/labels-and-annotations.md): labels, annotations, [metrics](reference/metrics.md), [Helm values](reference/helm-values.md), and [environment variables](reference/environment-variables.md).
-- [Explanation](explanation/architecture.md): design and operational model.
+- Explanation: [control loop](explanation/architecture.md), [TTL and environment grouping](explanation/ttl-and-env-grouping.md), [removal hooks](explanation/removal-hooks.md).

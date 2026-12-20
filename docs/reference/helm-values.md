@@ -1,8 +1,6 @@
 # Helm Values
 
-Starting with `0.3.0`, the published OCI chart (`oci://ghcr.io/riftonix/charts/kelm`) is repackaged onto [`nxs-universal-chart`](https://github.com/nixys/nxs-universal-chart) (`3.2.5`). Any standard `nxs-universal-chart` setting (such as `generic.resources`, `generic.nodeSelector`, `generic.tolerations`, `generic.podSecurityContext`, `generic.containerSecurityContext`, `pdbs`, `gitops`, or `extraDeploy`) works out of the box.
-
-The sections below document the Kelm defaults defined in `deploy/helm/values.yaml`.
+The [published chart](../how-to/deploy-with-helm.md) combines [`nxs-universal-chart`](https://github.com/nixys/nxs-universal-chart) with [Kelm defaults](../../deploy/helm/values.yaml). To see all available values, run `helm show values oci://ghcr.io/riftonix/charts/kelm`.
 
 ## Image and Naming
 
@@ -30,7 +28,7 @@ The runner ServiceAccount used by hook Jobs and its permissions are provided by 
 
 ## Controller Environment (`deployments.controller.containers.kelm.env`)
 
-`nxs-universal-chart` `3.2.5` supports map-based `env`, so individual keys can be overridden or removed (`null`) without replacing the full list.
+Override individual `env` keys or set them to `null` to remove them.
 
 | Key | Default | Description |
 |---|---|---|
@@ -39,7 +37,7 @@ The runner ServiceAccount used by hook Jobs and its permissions are provided by 
 | `HOOKS_SERVICE_ACCOUNT_NAME` | `""` | Existing runner ServiceAccount in `kelm`. Required at runtime when hooks are enabled and must differ from the controller identity. |
 | `HOOKS_RETRIES` | `"3"` | Retry budget assigned to each hook Job through `backoffLimit`. Must be nonnegative. |
 | `HOOKS_ACTIVE_DEADLINE_SECONDS` | `"1800"` | Deadline for each entire hook Job, including retries. Must be positive. |
-| `RETRY_DELAY` | `"1h"` | Delay before retrying failed namespace deletion. |
+| `RETRY_DELAY` | `"1h"` | Deletion retry timer. A resync can trigger an earlier attempt. |
 | `WATCH_RETRY_DELAY` | `"10s"` | Delay before reconnecting a closed namespace watch. |
 | `RESYNC_INTERVAL` | `"5m"` | Periodic full resync interval for managed namespaces. |
 | `HEALTH_ADDR` | `":8081"` | Always-on HTTP probe listener address for `/healthz` and `/readyz`. |

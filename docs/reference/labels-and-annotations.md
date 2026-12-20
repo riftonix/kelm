@@ -9,20 +9,18 @@ Kelm manages only namespaces that match the required Kelm contract.
 | `kelm.riftonix.io/managed` | yes | Must be set to `"true"` for Kelm to manage the namespace. |
 | `kelm.riftonix.io/env.name` | yes | Environment group name. Namespaces with the same value are deleted together. |
 
-Legacy `zarf.dev` labels do not select a special removal route in Kelm 0.2.0.
-
 ## Annotations
 
 | Key | Required | Description |
 |---|---:|---|
 | `kelm.riftonix.io/ttl.removal` | yes | TTL before environment removal. Uses Go duration syntax such as `30m`, `1h`, or `24h`. |
-| `kelm.riftonix.io/ttl.replenishRatio` | yes | Ratio used by Kelm when calculating replenishment behavior. Kelm stores the maximum value across the environment group. |
-| `kelm.riftonix.io/ttl.notificationFactors` | yes | JSON array of notification factors. The current operator parses and stores the values, but notification delivery is not implemented. |
-| `kelm.riftonix.io/updateTimestamp` | yes | Creation or update timestamp used to extend the environment lifetime. |
+| `kelm.riftonix.io/ttl.replenishRatio` | yes | Number. Kelm records the group maximum but does not use it to extend TTL. |
+| `kelm.riftonix.io/ttl.notificationFactors` | yes | JSON array of numbers, e.g. `[]`. Kelm merges, sorts and deduplicates the factors but sends no notifications. |
+| `kelm.riftonix.io/updateTimestamp` | yes | RFC 3339 timestamp, e.g. `2026-05-13T10:00:00Z`. A later update extends the group lifetime. |
 | `kelm.riftonix.io/hooks.pre` | no | Nonempty YAML list of experimental Jobs to run before namespace deletion. |
 | `kelm.riftonix.io/hooks.post` | no | Nonempty YAML list of experimental Jobs to run after all target namespaces are gone. |
 
-Legacy `zarf.dev/package.name` metadata is ignored without a removal hook declaration.
+Kelm ignores legacy `zarf.dev` metadata. See [TTL and Environment Grouping](../explanation/ttl-and-env-grouping.md) for the expiry calculation.
 
 ## Hook Step Schema
 
@@ -43,13 +41,6 @@ See [Configure Removal Hooks](../how-to/configure-managed-namespaces.md#configur
 
 ## Ignored and Protected Namespaces
 
-By default Kelm ignores:
-
-- `default`
-- `kube-system`
-- `kube-node-lease`
-- `kube-public`
-
-Set `IGNORED_NAMESPACES` to override the list.
+The controller ignores `default`, `kube-system`, `kube-node-lease` and `kube-public` by default. The Helm chart also excludes `cert-manager`. [Set `IGNORED_NAMESPACES`](../how-to/deploy-with-helm.md#configure-ignored-namespaces) to replace the list.
 
 The `kelm` namespace is always excluded from ordinary deletion targets. A hooked environment containing `kelm` is rejected before target filtering so Kelm cannot partially delete that group.

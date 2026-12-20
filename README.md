@@ -1,24 +1,22 @@
 # Kelm
 
-**Kelm** is a Kubernetes operator for automated lifecycle management of namespaces. It monitors namespaces labeled as managed, applies time-to-live (TTL) policies, and automatically deletes or notifies about namespaces when their TTL expires. The operator is designed for ephemeral environments, such as test or preview environments, to ensure resources are cleaned up efficiently.
+**Kelm** is a Kubernetes operator that deletes temporary test and preview environments when their time to live (TTL) expires.
 
 ![Kelm dashboard in Grafana](https://github.com/user-attachments/assets/f3fb97af-6279-4415-b693-80a00843a4da)
 
 ## Features
 
-- **Automatic Namespace Cleanup:** Deletes managed namespaces after a configurable TTL.
-- **Namespace group support (enviroments):** Easily manage ttl, when your app need more than 1 namespace
-- **Webooks support:** No constant polling, kelm reacts only to webhooks
-- **Kubernetes Native:** Integrates with Kubernetes using standard labels and annotations.
-- **Removal hooks** *(experimental):* Run deployment-defined Kubernetes Jobs before and after environment removal.
-- **Observability:** Exposes Prometheus-compatible metrics for scraping.
+- **Namespace grouping:** Share one countdown across multiple namespaces using labels and annotations.
+- **Kubernetes watch:** Kelm reacts to namespace changes and periodically resyncs timers with the cluster.
+- **Removal hooks** *(experimental):* Run Kubernetes Jobs before and after cleanup.
+- **Observability:** Track environments and removals with Prometheus metrics and the bundled Grafana dashboard.
 
 ## Getting Started
 
 Install the latest release:
 
 ```sh
-helm install kelm oci://ghcr.io/riftonix/charts/kelm -n kelm --create-namespace
+helm install kelm oci://ghcr.io/riftonix/charts/kelm -n kelm --create-namespace --wait
 ```
 
 Create a managed namespace with a 15-second TTL:
@@ -48,35 +46,25 @@ kubectl wait --for=delete namespace/kelm-demo --timeout=5m
 
 ## Namespace Configuration
 
-Namespaces are managed by labeling them with `kelm.riftonix.io/managed: "true"` and providing TTL and notification settings via annotations.
+Set the [required labels and annotations](docs/reference/labels-and-annotations.md) on each namespace. Use the same `kelm.riftonix.io/env.name` to group them into one environment.
 
-Example configuration (`test/helm/values.yaml`):
-
-```yaml
-namespaces:
-  - name: app1-test
-    labels:
-      kelm.riftonix.io/managed: "true"
-      kelm.riftonix.io/env.name: "test"
-    annotations:
-      kelm.riftonix.io/ttl.removal: "30m"
-      kelm.riftonix.io/ttl.replenishRatio: "0.75"
-      kelm.riftonix.io/ttl.notificationFactors: "[0.5,0.8,0.9]"
-      kelm.riftonix.io/updateTimestamp: "2025-11-27T10:42:54Z"
-```
-- **kelm.riftonix.io/managed:** Set to true, if you want to manage namespace.
-- **kelm.riftonix.io/env.name:"** Your env name. You can set same name on multiple namespaces and kelm ensures that the namespaces are removed at the same time.
-- **kelm.riftonix.io/ttl.removal:** TTL before namespace removal (e.g., "30s", "1h").
-- **kelm.riftonix.io/ttl.replenishRatio:** Ratio for TTL replenishment on activity.
-- **kelm.riftonix.io/ttl.notificationFactors:** [Currently not supported] When to send notifications before deletion (as fractions of TTL).
-- **kelm.riftonix.io/updateTimestamp:** Set your creation/update time. In this way, you can extend the lifespan of the environment.
+To [extend the whole environment](docs/how-to/configure-managed-namespaces.md#extend-an-environment), set `kelm.riftonix.io/updateTimestamp` on one member to the current time in RFC 3339 format before the TTL expires.
 
 ## How It Works
 
-1. The operator watches for namespaces labeled as managed.
-2. For each namespace group (environment), it starts a countdown from the later of the group's latest creation and update timestamps plus the maximum removal TTL.
-3. When TTL expires, Kelm runs any enabled pre-removal Jobs, force-deletes the target namespaces, and runs post-removal Jobs after all targets are gone.
-4. The operator continuously watches for changes and recalculates timers as needed.
+```mermaid
+flowchart TD
+    A[Watch managed namespaces] --> B[Group by env.name]
+    B --> C[Start one countdown per environment]
+    C -->|Namespace changes or resync| B
+    C -->|TTL expires| D[Run optional pre-hooks]
+    D --> E[Delete target namespaces]
+    E -->|Error or timeout| F[Schedule retry]
+    F --> D
+    E -->|All targets gone| G[Run optional post-hooks]
+```
+
+Kelm [calculates expiry](docs/explanation/ttl-and-env-grouping.md) by adding the longest TTL to the latest creation or update time in the group. See [Architecture](docs/explanation/architecture.md) for timer updates and deletion retries.
 
 ## Development
 
@@ -85,7 +73,11 @@ namespaces:
 
 ## Documentation
 
-[`docs/`](docs/README.md)
+- [Deploy with Helm](docs/how-to/deploy-with-helm.md)
+- [Configure managed namespaces](docs/how-to/configure-managed-namespaces.md)
+- [Run removal hooks](docs/explanation/removal-hooks.md)
+- [Monitor Kelm with Prometheus and Grafana](docs/reference/metrics.md)
+- [All documentation](docs/README.md)
 
 ## License
 

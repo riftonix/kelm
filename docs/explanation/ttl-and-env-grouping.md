@@ -1,23 +1,17 @@
 # TTL and Environment Grouping
 
-Kelm models an ephemeral environment as a group of namespaces that share the same `kelm.riftonix.io/env.name`.
+Managed namespaces with the same `kelm.riftonix.io/env.name` share one countdown. Kelm adds the longest `ttl.removal` to the latest creation or `updateTimestamp` across the group. Those values can come from different namespaces.
 
-This allows applications with multiple namespaces to expire as one unit. For example, a preview environment can contain an API namespace, a database namespace, and a worker namespace. If they all use the same environment name, Kelm starts one countdown and deletes them together.
+```mermaid
+flowchart LR
+    A["API: updated 10:00, TTL 30m"] --> C["Latest activity: 10:00"]
+    B["DB: updated 09:45, TTL 1h"] --> D["Longest TTL: 1h"]
+    C --> E["Group expires at 11:00"]
+    D --> E
+```
 
-## Why the Maximum Values Win
+Both namespaces existed before 09:45. [Updating either one](../how-to/configure-managed-namespaces.md#extend-an-environment) at 10:15 moves expiry to 11:15. Creating a third member at 10:15 with a 30-minute TTL has the same effect.
 
-Kelm uses maximum values when it builds the group:
+Each member needs [all required annotations](../reference/labels-and-annotations.md#annotations). `ttl.replenishRatio` and `ttl.notificationFactors` do not affect expiry. During discovery, Kelm skips members with invalid TTL metadata and can still schedule the rest of the group.
 
-- The maximum TTL prevents one namespace with a shorter TTL from deleting the whole environment too early.
-- The latest creation timestamp and update timestamp represent the newest known activity in the group.
-- The maximum replenish ratio keeps the most permissive group setting.
-
-Removal expiry starts from the later of those two timestamps and adds the maximum removal TTL. A later `updateTimestamp` therefore extends the environment lifetime, while a later namespace creation timestamp keeps the expanded group alive. This behavior makes the environment group conservative: when namespace parts disagree, Kelm keeps the group alive for the longest calculated lifetime.
-
-## Event Recalculation
-
-Kelm does not keep namespace configuration as a static snapshot. Namespace events cause a recalculation for the affected environment group. This means changing labels or annotations can move a namespace into a group, remove it from management, or extend the group lifetime.
-
-The periodic resync protects against missed watch events and reconstructs all countdowns from current cluster state. If removal is already running for a group, an in-memory guard prevents an overlapping callback without serializing unrelated groups.
-
-Hook declarations are also rebuilt from current namespace state. Consequently, resync after partial deletion does not restore a post-removal declaration whose only declaring namespace has disappeared.
+Kelm always excludes `kelm` from deletion. If a group containing `kelm` declares hooks, Kelm blocks the entire group.
