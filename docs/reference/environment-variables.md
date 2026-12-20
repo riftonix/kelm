@@ -9,7 +9,7 @@ Kelm reads runtime configuration from environment variables. The Helm chart maps
 | `HOOKS_SERVICE_ACCOUNT_NAME` | `""` | Existing runner ServiceAccount in `kelm`. Required when hooks are enabled. |
 | `HOOKS_RETRIES` | `3` | Retry budget for each hook Job. Must be a nonnegative integer. |
 | `HOOKS_ACTIVE_DEADLINE_SECONDS` | `1800` | Deadline for each entire hook Job, including retries. Must be a positive integer. |
-| `RETRY_DELAY` | `1h` | Delay before retrying a failed namespace deletion. Must be a positive Go duration. |
+| `RETRY_DELAY` | `1h` | Positive Go duration for the deletion retry timer. A [resync](../explanation/architecture.md#watch-and-resync) can trigger an earlier attempt. |
 | `WATCH_RETRY_DELAY` | `10s` | Delay before reconnecting a failed or closed Kubernetes namespace watch. Must be a positive Go duration. |
 | `RESYNC_INTERVAL` | `5m` | Interval for periodic resync of managed namespaces. Must be a positive Go duration. |
 | `HEALTH_ADDR` | `:8081` | Listen address (`host:port`) for the always-on `/healthz` and `/readyz` HTTP server. |

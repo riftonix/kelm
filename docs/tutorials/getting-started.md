@@ -10,17 +10,16 @@ This tutorial deploys Kelm with Helm and configures one managed namespace.
 
 ## Deploy Kelm
 
-Install the chart from the repository root:
+Install the latest stable chart and wait for the controller:
 
 ```sh
-helm install kelm ./deploy/helm
+helm install kelm oci://ghcr.io/riftonix/charts/kelm \
+  --namespace kelm --create-namespace --wait
 ```
-
-The default chart deploys the operator image from `ghcr.io/riftonix/kelm`.
 
 ## Create a Managed Namespace
 
-Create a namespace with the labels and annotations Kelm requires:
+Save this as `namespace.yaml`. Use a new, disposable namespace: Kelm will delete it and its contents after 30 minutes.
 
 ```yaml
 apiVersion: v1
@@ -37,25 +36,23 @@ metadata:
     kelm.riftonix.io/updateTimestamp: "2026-05-13T10:00:00Z"
 ```
 
-Apply it:
+Create it:
 
 ```sh
-kubectl apply -f namespace.yaml
+kubectl create -f namespace.yaml
 ```
 
 ## Verify the Operator
 
-Check the operator logs:
+Look for `Env 'app1-test' updated` and `RemainingTtl` in the controller logs:
 
 ```sh
-kubectl logs deploy/kelm
+kubectl logs --namespace kelm deployment/kelm-controller
 ```
-
-Kelm watches namespaces with `kelm.riftonix.io/managed=true`, groups them by `kelm.riftonix.io/env.name`, and starts a deletion countdown for each environment group.
 
 ## Extend the Lifetime
 
-Update `kelm.riftonix.io/updateTimestamp` to a newer timestamp:
+Before the timer expires, set `updateTimestamp` to the current UTC time:
 
 ```sh
 kubectl annotate namespace app1-test \
@@ -63,5 +60,4 @@ kubectl annotate namespace app1-test \
   --overwrite
 ```
 
-Kelm receives the namespace event, recalculates the environment group, and restarts the countdown.
-
+Kelm counts another 30 minutes from the update. For [grouped namespaces](../how-to/configure-managed-namespaces.md#group-multiple-namespaces), one update extends the whole group.
