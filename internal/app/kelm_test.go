@@ -100,7 +100,7 @@ func TestResyncCountdownsRecordsMetrics(t *testing.T) {
 	validUpdate := now.Add(-10 * time.Minute).Format(time.RFC3339)
 
 	client := fake.NewSimpleClientset(
-		makeNamespace("ns1", "env1", "2h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+		makeNamespace("ns1", "env1", "2h", validUpdate, now.Add(-time.Hour), "true"),
 		hookedNamespace("blocked-ns", "blocked-env", validPreHooks, ""),
 	)
 	m := metrics.New(metrics.Options{Version: "0.2.2", HooksEnabled: false, PerEnvEnabled: true})
@@ -144,7 +144,7 @@ func TestHandleNamespaceEventUpdatesSnapshotAndBlockedState(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	validUpdate := now.Add(-10 * time.Minute).Format(time.RFC3339)
 
-	ns := makeNamespace("preview-1-api", "preview-1", "2h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true")
+	ns := makeNamespace("preview-1-api", "preview-1", "2h", validUpdate, now.Add(-time.Hour), "true")
 	client := fake.NewSimpleClientset(ns)
 	m := metrics.New(metrics.Options{Version: "0.2.2", HooksEnabled: false, PerEnvEnabled: true})
 	var countdowns []CountdownCancel
@@ -157,7 +157,7 @@ func TestHandleNamespaceEventUpdatesSnapshotAndBlockedState(t *testing.T) {
 	assertAppGauge(t, families, "kelm_environment_namespaces", map[string]string{"env": "preview-1"}, 1)
 
 	// 2. Invalid annotation watch event -> increments invalid_annotations and emits blocked env info.
-	badNS := makeNamespace("broken-ns", "broken-env", "not-a-ttl", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true")
+	badNS := makeNamespace("broken-ns", "broken-env", "not-a-ttl", validUpdate, now.Add(-time.Hour), "true")
 	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Modified, Object: badNS}, m)
 	families = gatherMetricsMap(t, m)
 	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonInvalidAnnotations}, 1)
@@ -168,7 +168,7 @@ func TestHandleNamespaceEventUpdatesSnapshotAndBlockedState(t *testing.T) {
 	}, 1)
 
 	// 2b. Invalid managed namespace without env.name falls back to namespace name.
-	noEnvLabelNS := makeNamespace("orphan-ns", "", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true")
+	noEnvLabelNS := makeNamespace("orphan-ns", "", "1h", validUpdate, now.Add(-time.Hour), "true")
 	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Added, Object: noEnvLabelNS}, m)
 	families = gatherMetricsMap(t, m)
 	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonInvalidAnnotations}, 2)
@@ -230,7 +230,7 @@ func TestRunControllerLifecycleAndGracefulShutdown(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	validUpdate := now.Add(-10 * time.Minute).Format(time.RFC3339)
-	initialNS := makeNamespace("preview-1-api", "preview-1", "2h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true")
+	initialNS := makeNamespace("preview-1-api", "preview-1", "2h", validUpdate, now.Add(-time.Hour), "true")
 	blockedNS := hookedNamespace("blocked-ns", "blocked-env", validPreHooks, "")
 
 	client := fake.NewSimpleClientset(initialNS, blockedNS)

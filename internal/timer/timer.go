@@ -6,12 +6,11 @@ import (
 
 // Variable ttlRemoval — string with format "360m", "24h" and so on
 // Function returns 0s or current ttl
-func GetDuration(creationTime time.Time, ttl string, factor float64) (time.Duration, error) {
-	baseTtlDuration, err := time.ParseDuration(ttl)
+func GetDuration(creationTime time.Time, ttl string) (time.Duration, error) {
+	ttlDuration, err := time.ParseDuration(ttl)
 	if err != nil {
 		return 0, err
 	}
-	ttlDuration := time.Duration(float64(baseTtlDuration) * factor)
 	removalTime := creationTime.UTC().Add(ttlDuration)
 	now := time.Now().UTC()
 

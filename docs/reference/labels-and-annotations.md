@@ -14,8 +14,6 @@ Kelm manages only namespaces that match the required Kelm contract.
 | Key | Required | Description |
 |---|---:|---|
 | `kelm.riftonix.io/ttl.removal` | yes | TTL before environment removal. Uses Go duration syntax such as `30m`, `1h`, or `24h`. |
-| `kelm.riftonix.io/ttl.replenishRatio` | yes | Number. Kelm records the group maximum but does not use it to extend TTL. |
-| `kelm.riftonix.io/ttl.notificationFactors` | yes | JSON array of numbers, e.g. `[]`. Kelm merges, sorts and deduplicates the factors but sends no notifications. |
 | `kelm.riftonix.io/updateTimestamp` | yes | RFC 3339 timestamp, e.g. `2026-05-13T10:00:00Z`. A later update extends the group lifetime. |
 | `kelm.riftonix.io/hooks.pre` | no | Nonempty YAML list of experimental Jobs to run before namespace deletion. |
 | `kelm.riftonix.io/hooks.post` | no | Nonempty YAML list of experimental Jobs to run after all target namespaces are gone. |

@@ -1,7 +1,6 @@
 package kelm
 
 import (
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -20,7 +19,6 @@ import (
 
 func TestHandleNamespace(t *testing.T) {
 	validTime := time.Now().UTC().Format(time.RFC3339)
-	notificationFactors, _ := json.Marshal([]float64{0.5, 0.8})
 
 	baseNamespace := core.Namespace{
 		ObjectMeta: meta.ObjectMeta{
@@ -30,10 +28,8 @@ func TestHandleNamespace(t *testing.T) {
 				"kelm.riftonix.io/env.name": "env1",
 			},
 			Annotations: map[string]string{
-				"kelm.riftonix.io/ttl.removal":             "1h",
-				"kelm.riftonix.io/ttl.replenishRatio":      "1.5",
-				"kelm.riftonix.io/ttl.notificationFactors": string(notificationFactors),
-				"kelm.riftonix.io/updateTimestamp":         validTime,
+				"kelm.riftonix.io/ttl.removal":     "1h",
+				"kelm.riftonix.io/updateTimestamp": validTime,
 			},
 			CreationTimestamp: meta.Time{Time: time.Now().Add(-2 * time.Hour)},
 		},
@@ -46,9 +42,6 @@ func TestHandleNamespace(t *testing.T) {
 		}
 		if namespace.Name != "test-ns" || namespace.EnvName != "env1" || namespace.Ttl != "1h" {
 			t.Errorf("Unexpected RawEnvPart: %+v", namespace)
-		}
-		if len(namespace.NotificationFactors) != 2 || namespace.NotificationFactors[0] != 0.5 {
-			t.Errorf("Unexpected NotificationFactors: %+v", namespace.NotificationFactors)
 		}
 	})
 
@@ -79,24 +72,6 @@ func TestHandleNamespace(t *testing.T) {
 		}
 	})
 
-	t.Run("bad replenishRatio", func(t *testing.T) {
-		ns := baseNamespace
-		ns.Annotations["kelm.riftonix.io/ttl.replenishRatio"] = "bad"
-		_, err := handleNamespace(ns)
-		if err == nil || err.Error() == "" {
-			t.Error("Expected error for bad replenishRatio")
-		}
-	})
-
-	t.Run("bad notificationFactors", func(t *testing.T) {
-		ns := baseNamespace
-		ns.Annotations["kelm.riftonix.io/ttl.notificationFactors"] = "notjson"
-		_, err := handleNamespace(ns)
-		if err == nil || err.Error() == "" {
-			t.Error("Expected error for bad notificationFactors")
-		}
-	})
-
 	t.Run("bad updateTimestamp", func(t *testing.T) {
 		ns := baseNamespace
 		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = "badtime"
@@ -118,15 +93,13 @@ func TestUpdateRawEnv(t *testing.T) {
 		},
 	}
 	part := RawEnvPart{
-		Name:                "ns1",
-		IsManaged:           true,
-		EnvName:             "env1",
-		Ttl:                 "2h",
-		ReplenishRatio:      1.5,
-		NotificationFactors: []float64{0.5, 0.8},
-		NsData:              baseNamespace,
-		CreationTimestamp:   baseTime,
-		UpdateTimestamp:     updateTime,
+		Name:              "ns1",
+		IsManaged:         true,
+		EnvName:           "env1",
+		Ttl:               "2h",
+		NsData:            baseNamespace,
+		CreationTimestamp: baseTime,
+		UpdateTimestamp:   updateTime,
 	}
 
 	t.Run("first update, empty RawEnv", func(t *testing.T) {
@@ -141,12 +114,6 @@ func TestUpdateRawEnv(t *testing.T) {
 		if updatedRawEnv.Ttl != "2h" {
 			t.Errorf("Expected Ttl '2h', got %q", updatedRawEnv.Ttl)
 		}
-		if updatedRawEnv.ReplenishRatio != 1.5 {
-			t.Errorf("Expected ReplenishRatio 1.5, got %v", updatedRawEnv.ReplenishRatio)
-		}
-		if len(updatedRawEnv.NotificationFactors) != 2 {
-			t.Errorf("Expected 2 NotificationFactors, got %d", len(updatedRawEnv.NotificationFactors))
-		}
 		if !updatedRawEnv.CreationTimestamp.Equal(baseTime) {
 			t.Errorf("Expected CreationTimestamp %v, got %v", baseTime, updatedRawEnv.CreationTimestamp)
 		}
@@ -158,13 +125,11 @@ func TestUpdateRawEnv(t *testing.T) {
 	t.Run("merge with existing RawEnv", func(t *testing.T) {
 		// Existing env with different values
 		existingRawEnv := RawEnv{
-			Name:                "env1",
-			Namespaces:          []core.Namespace{{ObjectMeta: meta.ObjectMeta{Name: "ns0"}}},
-			Ttl:                 "1h",
-			ReplenishRatio:      1.0,
-			NotificationFactors: []float64{0.5, 0.9},
-			CreationTimestamp:   baseTime.Add(-1 * time.Hour),
-			UpdateTimestamp:     updateTime.Add(-30 * time.Minute),
+			Name:              "env1",
+			Namespaces:        []core.Namespace{{ObjectMeta: meta.ObjectMeta{Name: "ns0"}}},
+			Ttl:               "1h",
+			CreationTimestamp: baseTime.Add(-1 * time.Hour),
+			UpdateTimestamp:   updateTime.Add(-30 * time.Minute),
 		}
 		updatedRawEnv := updateRawEnv(existingRawEnv, part)
 		if len(updatedRawEnv.Namespaces) != 2 {
@@ -172,19 +137,6 @@ func TestUpdateRawEnv(t *testing.T) {
 		}
 		if updatedRawEnv.Ttl != "2h" {
 			t.Errorf("Expected Ttl '2h' (max), got %q", updatedRawEnv.Ttl)
-		}
-		if updatedRawEnv.ReplenishRatio != 1.5 {
-			t.Errorf("Expected ReplenishRatio 1.5 (max), got %v", updatedRawEnv.ReplenishRatio)
-		}
-		// NotificationFactors should be sorted and unique
-		expectedFactors := []float64{0.5, 0.8, 0.9}
-		if len(updatedRawEnv.NotificationFactors) != 3 {
-			t.Errorf("Expected 3 NotificationFactors, got %d", len(updatedRawEnv.NotificationFactors))
-		}
-		for i, v := range expectedFactors {
-			if updatedRawEnv.NotificationFactors[i] != v {
-				t.Errorf("Expected NotificationFactors[%d]=%v, got %v", i, v, updatedRawEnv.NotificationFactors[i])
-			}
 		}
 		// CreationTimestamp and UpdateTimestamp should be max of both
 		if !updatedRawEnv.CreationTimestamp.Equal(baseTime) {
@@ -196,7 +148,7 @@ func TestUpdateRawEnv(t *testing.T) {
 	})
 }
 
-func makeNamespace(name, envName, ttl, replenishRatio, notificationFactors, updateTimestamp string, creation time.Time, managed string) *core.Namespace {
+func makeNamespace(name, envName, ttl, updateTimestamp string, creation time.Time, managed string) *core.Namespace {
 	return &core.Namespace{
 		ObjectMeta: meta.ObjectMeta{
 			Name: name,
@@ -205,18 +157,16 @@ func makeNamespace(name, envName, ttl, replenishRatio, notificationFactors, upda
 				"kelm.riftonix.io/env.name": envName,
 			},
 			Annotations: map[string]string{
-				"kelm.riftonix.io/ttl.removal":             ttl,
-				"kelm.riftonix.io/ttl.replenishRatio":      replenishRatio,
-				"kelm.riftonix.io/ttl.notificationFactors": notificationFactors,
-				"kelm.riftonix.io/updateTimestamp":         updateTimestamp,
+				"kelm.riftonix.io/ttl.removal":     ttl,
+				"kelm.riftonix.io/updateTimestamp": updateTimestamp,
 			},
 			CreationTimestamp: meta.Time{Time: creation},
 		},
 	}
 }
 
-func makeZarfNamespace(name, envName, ttl, replenishRatio, notificationFactors, updateTimestamp string, creation time.Time, packageName string) *core.Namespace {
-	ns := makeNamespace(name, envName, ttl, replenishRatio, notificationFactors, updateTimestamp, creation, "true")
+func makeZarfNamespace(name, envName, ttl, updateTimestamp string, creation time.Time, packageName string) *core.Namespace {
+	ns := makeNamespace(name, envName, ttl, updateTimestamp, creation, "true")
 	ns.Labels["zarf.dev/agent"] = "enabled"
 	ns.Annotations["zarf.dev/package.name"] = packageName
 	return ns
@@ -224,11 +174,10 @@ func makeZarfNamespace(name, envName, ttl, replenishRatio, notificationFactors, 
 
 func TestGetEnvs(t *testing.T) {
 	validTime := time.Now().UTC().Format(time.RFC3339)
-	notificationFactors, _ := json.Marshal([]float64{0.5, 0.8})
 
 	t.Run("single valid namespace", func(t *testing.T) {
 		client := fake.NewSimpleClientset(
-			makeNamespace("ns1", "env1", "1h", "1.5", string(notificationFactors), validTime, time.Now().Add(-2*time.Hour), "true"),
+			makeNamespace("ns1", "env1", "1h", validTime, time.Now().Add(-2*time.Hour), "true"),
 		)
 		labelsSet := labels.Set{"kelm.riftonix.io/managed": "true"}
 		envs, err := getEnvs(client, labelsSet)
@@ -248,8 +197,8 @@ func TestGetEnvs(t *testing.T) {
 
 	t.Run("multiple namespaces, different envs", func(t *testing.T) {
 		client := fake.NewSimpleClientset(
-			makeNamespace("ns1", "env1", "1h", "1.5", string(notificationFactors), validTime, time.Now().Add(-2*time.Hour), "true"),
-			makeNamespace("ns2", "env2", "2h", "2.0", string(notificationFactors), validTime, time.Now().Add(-1*time.Hour), "true"),
+			makeNamespace("ns1", "env1", "1h", validTime, time.Now().Add(-2*time.Hour), "true"),
+			makeNamespace("ns2", "env2", "2h", validTime, time.Now().Add(-1*time.Hour), "true"),
 		)
 		labelsSet := labels.Set{"kelm.riftonix.io/managed": "true"}
 		envs, err := getEnvs(client, labelsSet)
@@ -266,8 +215,8 @@ func TestGetEnvs(t *testing.T) {
 
 	t.Run("one env with two namespaces", func(t *testing.T) {
 		client := fake.NewSimpleClientset(
-			makeNamespace("ns1", "env1", "1h", "1.5", `[0.5,0.8]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-2*time.Hour), "true"),
-			makeNamespace("ns2", "env1", "2h", "2.0", `[0.5,0.8]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-1*time.Hour), "true"),
+			makeNamespace("ns1", "env1", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-2*time.Hour), "true"),
+			makeNamespace("ns2", "env1", "2h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-1*time.Hour), "true"),
 		)
 		labelsSet := labels.Set{"kelm.riftonix.io/managed": "true"}
 		envs, err := getEnvs(client, labelsSet)
@@ -295,8 +244,8 @@ func TestGetEnvs(t *testing.T) {
 
 	t.Run("namespace with invalid annotation is skipped", func(t *testing.T) {
 		client := fake.NewSimpleClientset(
-			makeNamespace("ns1", "env1", "1h", "bad", string(notificationFactors), validTime, time.Now().Add(-2*time.Hour), "true"),
-			makeNamespace("ns2", "env2", "2h", "2.0", string(notificationFactors), validTime, time.Now().Add(-1*time.Hour), "true"),
+			makeNamespace("ns1", "env1", "bad", validTime, time.Now().Add(-2*time.Hour), "true"),
+			makeNamespace("ns2", "env2", "2h", validTime, time.Now().Add(-1*time.Hour), "true"),
 		)
 		labelsSet := labels.Set{"kelm.riftonix.io/managed": "true"}
 		envs, err := getEnvs(client, labelsSet)
@@ -314,7 +263,7 @@ func TestGetEnvs(t *testing.T) {
 	t.Run("legacy Zarf metadata uses ordinary removal", func(t *testing.T) {
 		t.Setenv("ZARF_ENABLED", "true")
 		client := fake.NewSimpleClientset(
-			makeZarfNamespace("ns1", "env1", "1h", "1.5", string(notificationFactors), validTime, time.Now().Add(-2*time.Hour), "my-pkg"),
+			makeZarfNamespace("ns1", "env1", "1h", validTime, time.Now().Add(-2*time.Hour), "my-pkg"),
 		)
 		envs, err := getEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
 		if err != nil {
@@ -354,11 +303,11 @@ func TestGetEnvsRemovalExpiryUsesLatestGroupActivity(t *testing.T) {
 		{
 			name: "latest update is later than latest creation",
 			first: makeNamespace(
-				"ns1", "env1", "10h", "1.5", `[0.5]`,
+				"ns1", "env1", "10h",
 				now.Add(-time.Hour).Format(time.RFC3339), now.Add(-4*time.Hour), "true",
 			),
 			second: makeNamespace(
-				"ns2", "env1", "10h", "1.5", `[0.5]`,
+				"ns2", "env1", "10h",
 				now.Add(-3*time.Hour).Format(time.RFC3339), now.Add(-2*time.Hour), "true",
 			),
 			expectedBase: now.Add(-time.Hour),
@@ -366,11 +315,11 @@ func TestGetEnvsRemovalExpiryUsesLatestGroupActivity(t *testing.T) {
 		{
 			name: "latest creation is later than latest update",
 			first: makeNamespace(
-				"ns1", "env1", "10h", "1.5", `[0.5]`,
+				"ns1", "env1", "10h",
 				now.Add(-5*time.Hour).Format(time.RFC3339), now.Add(-time.Hour), "true",
 			),
 			second: makeNamespace(
-				"ns2", "env1", "10h", "1.5", `[0.5]`,
+				"ns2", "env1", "10h",
 				now.Add(-2*time.Hour).Format(time.RFC3339), now.Add(-3*time.Hour), "true",
 			),
 			expectedBase: now.Add(-time.Hour),
@@ -386,7 +335,7 @@ func TestGetEnvsRemovalExpiryUsesLatestGroupActivity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Expected no error, got %v", err)
 			}
-			expected, err := timer.GetDuration(test.expectedBase, "10h", 1)
+			expected, err := timer.GetDuration(test.expectedBase, "10h")
 			if err != nil {
 				t.Fatalf("Expected valid test TTL, got %v", err)
 			}
@@ -409,8 +358,8 @@ func TestCollectEnvsPopulatesTTLAndExpiresAt(t *testing.T) {
 	creationTime := now.Add(-2 * time.Hour)
 
 	client := fake.NewSimpleClientset(
-		makeNamespace("ns1", "env1", "2h", "1.5", `[0.5]`, updateTime.Format(time.RFC3339), creationTime, "true"),
-		makeNamespace("ns2", "env1", "4h", "1.5", `[0.5]`, now.Add(-1*time.Hour).Format(time.RFC3339), now.Add(-1*time.Hour), "true"),
+		makeNamespace("ns1", "env1", "2h", updateTime.Format(time.RFC3339), creationTime, "true"),
+		makeNamespace("ns2", "env1", "4h", now.Add(-1*time.Hour).Format(time.RFC3339), now.Add(-1*time.Hour), "true"),
 	)
 
 	res, err := collectEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
@@ -443,11 +392,11 @@ func TestCollectEnvsReportsBlockedReasons(t *testing.T) {
 		t.Setenv("HOOKS_SERVICE_ACCOUNT_NAME", "hook-runner")
 
 		client := fake.NewSimpleClientset(
-			makeNamespace("good-ns", "good-env", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
-			makeNamespace("bad-ttl-ns", "bad-ttl-env", "not-a-duration", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
-			makeNamespace("missing-env-ns", "", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+			makeNamespace("good-ns", "good-env", "1h", validUpdate, now.Add(-time.Hour), "true"),
+			makeNamespace("bad-ttl-ns", "bad-ttl-env", "not-a-duration", validUpdate, now.Add(-time.Hour), "true"),
+			makeNamespace("missing-env-ns", "", "1h", validUpdate, now.Add(-time.Hour), "true"),
 			hookedNamespace("bad-hooks-ns", "bad-hooks-env", "- name: [", ""),
-			makeNamespace(kelmNamespace, "protected-env", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+			makeNamespace(kelmNamespace, "protected-env", "1h", validUpdate, now.Add(-time.Hour), "true"),
 			hookedNamespace("protected-member", "protected-env", validPreHooks, ""),
 		)
 
@@ -480,7 +429,7 @@ func TestCollectEnvsReportsBlockedReasons(t *testing.T) {
 		resetHooksConfigEnv(t)
 		client := fake.NewSimpleClientset(
 			hookedNamespace("hooked-ns", "hooks-disabled-env", validPreHooks, ""),
-			makeNamespace(kelmNamespace, "no-targets-env", "1h", "1.5", `[0.5]`, validUpdate, now.Add(-time.Hour), "true"),
+			makeNamespace(kelmNamespace, "no-targets-env", "1h", validUpdate, now.Add(-time.Hour), "true"),
 		)
 
 		res, err := collectEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})

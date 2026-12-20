@@ -13,12 +13,11 @@ func TestGetDuration(t *testing.T) {
 	t.Run("positive_ttl", func(t *testing.T) {
 		creationTime := currentTime.Add(-1 * time.Hour)
 		ttl := "2h"
-		factor := 1.0
-		duration, err := GetDuration(creationTime, ttl, factor)
+		duration, err := GetDuration(creationTime, ttl)
 		if err != nil {
 			t.Errorf("GetDuration returned error: %v", err)
 		}
-		// 2h - 1h = 1h; 1h +- 1min  (ttl * factor - creationHours)
+		// 2h - 1h = 1h; 1h +- 1s (ttl - creationHours)
 		expectedDuration := time.Hour
 		if duration < expectedDuration-time.Second || duration > expectedDuration+time.Second {
 			t.Errorf("Expected duration around %v, got %v", expectedDuration, duration)
@@ -28,54 +27,20 @@ func TestGetDuration(t *testing.T) {
 	t.Run("ttl_expired", func(t *testing.T) {
 		creationTime := currentTime.Add(-3 * time.Hour)
 		ttl := "2h"
-		factor := 1.0
-		duration, err := GetDuration(creationTime, ttl, factor)
+		duration, err := GetDuration(creationTime, ttl)
 		if err != nil {
 			t.Errorf("GetDuration returned error: %v", err)
 		}
-		// Expecting 0, besause of 2h<3h
+		// Expecting 0, because 2h < 3h
 		if duration != 0 {
 			t.Errorf("Expected duration 0, got %v", duration)
-		}
-	})
-
-	t.Run("factor_greater_than_one", func(t *testing.T) {
-		creationTime := currentTime.Add(-1 * time.Hour)
-		ttl := "1h"
-		factor := 2.0
-		duration, err := GetDuration(creationTime, ttl, factor)
-		if err != nil {
-			t.Errorf("GetDuration returned error: %v", err)
-		}
-
-		// 1h * 2.0 - 1h = 1h; 1h +- 1min
-		expectedDuration := time.Hour
-		if duration < expectedDuration-time.Second || duration > expectedDuration+time.Second {
-			t.Errorf("Expected duration around %v, got %v", expectedDuration, duration)
-		}
-	})
-
-	t.Run("factor_less_than_one", func(t *testing.T) {
-		creationTime := currentTime.Add(-30 * time.Minute)
-		ttl := "2h"
-		factor := 0.5
-		duration, err := GetDuration(creationTime, ttl, factor)
-		if err != nil {
-			t.Errorf("GetDuration returned error: %v", err)
-		}
-
-		// 2h * 0.5 - 30m = 30m
-		expectedDuration := 30 * time.Minute
-		if duration < expectedDuration-time.Second || duration > expectedDuration+time.Second {
-			t.Errorf("Expected duration around %v, got %v", expectedDuration, duration)
 		}
 	})
 
 	t.Run("invalid_ttl_format", func(t *testing.T) {
 		creationTime := currentTime
 		ttl := "invalid" // Incorrect ttl format
-		factor := 1.0
-		duration, err := GetDuration(creationTime, ttl, factor)
+		duration, err := GetDuration(creationTime, ttl)
 		if err == nil {
 			t.Error("Expected error for invalid TTL format, but got none")
 		}

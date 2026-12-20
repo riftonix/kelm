@@ -31,8 +31,6 @@ metadata:
     kelm.riftonix.io/env.name: "app1-test"
   annotations:
     kelm.riftonix.io/ttl.removal: "30m"
-    kelm.riftonix.io/ttl.replenishRatio: "0.75"
-    kelm.riftonix.io/ttl.notificationFactors: "[0.5,0.8,0.9]"
     kelm.riftonix.io/updateTimestamp: "2026-05-13T10:00:00Z"
 ```
 
