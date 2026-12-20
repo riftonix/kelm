@@ -16,7 +16,7 @@ const validPreHooks = `- name: cleanup
 `
 
 func hookedNamespace(name, envName, pre, post string) *core.Namespace {
-	ns := makeNamespace(name, envName, "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true")
+	ns := makeNamespace(name, envName, "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true")
 	if pre != "" {
 		ns.Annotations[hookAnnotationPrefix+"pre"] = pre
 	}
@@ -52,7 +52,7 @@ func TestGetEnvsAssemblesHookPlan(t *testing.T) {
   command: ["/post"]
 `
 	envs := getHookTestEnvs(t,
-		makeNamespace("ns1", "env1", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
+		makeNamespace("ns1", "env1", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
 		hookedNamespace("ns2", "env1", orderedPre, post),
 	)
 
@@ -118,21 +118,21 @@ func TestGetEnvsRejectsInvalidGroupHooks(t *testing.T) {
 			name: "duplicate step names",
 			objects: []runtime.Object{
 				hookedNamespace("ns1", "env1", duplicateNames, ""),
-				makeNamespace("ns2", "env1", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
+				makeNamespace("ns2", "env1", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
 			},
 		},
 		{
 			name: "malformed YAML",
 			objects: []runtime.Object{
 				hookedNamespace("ns1", "env1", "- name: [", ""),
-				makeNamespace("ns2", "env1", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
+				makeNamespace("ns2", "env1", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
 			},
 		},
 		{
 			name: "unknown field",
 			objects: []runtime.Object{
 				hookedNamespace("ns1", "env1", unknownField, ""),
-				makeNamespace("ns2", "env1", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
+				makeNamespace("ns2", "env1", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
 			},
 		},
 		{
@@ -146,7 +146,7 @@ func TestGetEnvsRejectsInvalidGroupHooks(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			objects := append(test.objects, makeNamespace("other", "other", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"))
+			objects := append(test.objects, makeNamespace("other", "other", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"))
 			envs := getHookTestEnvs(t, objects...)
 			if _, ok := envs["env1"]; ok {
 				t.Fatalf("Expected the entire invalid group to be blocked, got %+v", envs["env1"])
@@ -181,7 +181,7 @@ func TestGetEnvsRemovalRouting(t *testing.T) {
 		resetHooksConfigEnv(t)
 		client := fake.NewSimpleClientset(
 			hookedNamespace("hooked", "hooked", validPreHooks, ""),
-			makeNamespace("ordinary", "ordinary", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
+			makeNamespace("ordinary", "ordinary", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
 		)
 		envs, err := getEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
 		if err != nil {
@@ -197,7 +197,7 @@ func TestGetEnvsRemovalRouting(t *testing.T) {
 
 	t.Run("hooked group containing kelm is blocked", func(t *testing.T) {
 		envs := getHookTestEnvs(t,
-			makeNamespace(kelmNamespace, "env1", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
+			makeNamespace(kelmNamespace, "env1", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
 			hookedNamespace("member", "env1", validPreHooks, ""),
 		)
 		if _, ok := envs["env1"]; ok {
@@ -209,8 +209,8 @@ func TestGetEnvsRemovalRouting(t *testing.T) {
 		resetHooksConfigEnv(t)
 		t.Setenv("HOOKS_ENABLED", "false")
 		client := fake.NewSimpleClientset(
-			makeNamespace(kelmNamespace, "env1", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
-			makeNamespace("member", "env1", "1h", "1.5", `[0.5]`, time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
+			makeNamespace(kelmNamespace, "env1", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
+			makeNamespace("member", "env1", "1h", time.Now().UTC().Format(time.RFC3339), time.Now().Add(-time.Hour), "true"),
 		)
 		envs, err := getEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
 		if err != nil {

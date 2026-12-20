@@ -32,8 +32,6 @@ metadata:
     kelm.riftonix.io/env.name: "kelm-demo"
   annotations:
     kelm.riftonix.io/ttl.removal: "15s"
-    kelm.riftonix.io/ttl.replenishRatio: "0.75"
-    kelm.riftonix.io/ttl.notificationFactors: "[]"
     kelm.riftonix.io/updateTimestamp: "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 EOF
 ```

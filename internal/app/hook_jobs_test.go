@@ -340,7 +340,7 @@ func TestRemovalCallbackPreventsSameGroupOverlapOnly(t *testing.T) {
 func TestResyncDoesNotRestoreLostPostHook(t *testing.T) {
 	configureHookExecution(t)
 	now := time.Now().UTC()
-	remaining := makeNamespace("remaining", "env1", "1h", "1.5", `[0.5]`, now.Add(-2*time.Hour).Format(time.RFC3339), now.Add(-2*time.Hour), "true")
+	remaining := makeNamespace("remaining", "env1", "1h", now.Add(-2*time.Hour).Format(time.RFC3339), now.Add(-2*time.Hour), "true")
 	client := newTerminalHookClient(batch.JobComplete, remaining)
 	var deletionAttempts atomic.Int32
 	client.PrependReactor("delete", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {

@@ -1,6 +1,6 @@
 # Configure Managed Namespaces
 
-Set both labels and all four required annotations on **each** namespace. Use an RFC 3339 timestamp for `updateTimestamp`.
+Set both labels and both required annotations on **each** namespace. Use an RFC 3339 timestamp for `updateTimestamp`.
 
 ## Manage a Single Namespace
 
@@ -14,8 +14,6 @@ metadata:
     kelm.riftonix.io/env.name: "preview-app"
   annotations:
     kelm.riftonix.io/ttl.removal: "1h"
-    kelm.riftonix.io/ttl.replenishRatio: "0.75"
-    kelm.riftonix.io/ttl.notificationFactors: "[0.5,0.8,0.9]"
     kelm.riftonix.io/updateTimestamp: "2026-05-13T10:00:00Z"
 ```
 
@@ -33,8 +31,6 @@ metadata:
     kelm.riftonix.io/env.name: "preview-app"
   annotations:
     kelm.riftonix.io/ttl.removal: "30m"
-    kelm.riftonix.io/ttl.replenishRatio: "0.75"
-    kelm.riftonix.io/ttl.notificationFactors: "[]"
     kelm.riftonix.io/updateTimestamp: "2026-05-13T10:00:00Z"
 ---
 apiVersion: v1
@@ -46,8 +42,6 @@ metadata:
     kelm.riftonix.io/env.name: "preview-app"
   annotations:
     kelm.riftonix.io/ttl.removal: "1h"
-    kelm.riftonix.io/ttl.replenishRatio: "0.75"
-    kelm.riftonix.io/ttl.notificationFactors: "[]"
     kelm.riftonix.io/updateTimestamp: "2026-05-13T09:45:00Z"
 ```
 
