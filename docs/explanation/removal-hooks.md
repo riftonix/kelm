@@ -21,7 +21,7 @@ flowchart TD
     F --> G[Finish removal]
 ```
 
-Each step creates one Job in `kelm` with `restartPolicy: Never`. `HOOKS_RETRIES` sets `backoffLimit` (default `3`). `HOOKS_ACTIVE_DEADLINE_SECONDS` limits the whole Job, including retries (default `1800` seconds).
+Each step creates one Job in `kelm` with `restartPolicy: Never`. `HOOKS_RETRIES` sets `backoffLimit` (default `3`). `HOOKS_ACTIVE_DEADLINE` limits the whole Job, including retries (default `1800s`).
 
 Kelm polls for `Complete=True` or `Failed=True`. If a step fails or its outcome is uncertain, Kelm logs the result and skips the rest of that phase. It never submits a replacement Job in the same attempt. A failed pre-hook still leads to deletion. A failed post-hook cannot undo it.
 

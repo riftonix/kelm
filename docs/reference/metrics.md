@@ -43,7 +43,7 @@ When `METRICS_PER_ENV_ENABLED=true` (default), Kelm serves live per-environment 
 | `kelm_environment_namespaces` | Gauge | `env` | Number of removable namespaces belonging to the environment. |
 | `kelm_environment_info` | Gauge | `env`, `has_pre_hooks`, `has_post_hooks` | Always `1`; exposes hook presence flags per active environment. |
 | `kelm_environment_namespace_info` | Gauge | `env`, `namespace` | Always `1`; maps each active environment to its managed namespaces for PromQL joins. |
-| `kelm_blocked_environment_info` | Gauge | `env`, `namespace`, `reason` | Always `1`; maps each blocked environment member namespace (or invalid managed namespace with `reason="invalid_annotations"` and `env` falling back to the namespace name when `kelm.riftonix.io/env.name` is missing) to its blocking reason. Disappears immediately on the next scrape once resolved. |
+| `kelm_blocked_environment_info` | Gauge | `env`, `namespace`, `reason` | Always `1`; maps each blocked environment member namespace (or invalid managed namespace with `reason="invalid_annotations"`, using `<namespace>:standalone` as `env` when `kelm.riftonix.io/env.name` is missing or empty) to its blocking reason. Disappears immediately on the next scrape once resolved. |
 
 ### Cardinality Guidance
 

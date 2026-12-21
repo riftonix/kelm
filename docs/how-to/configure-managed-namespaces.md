@@ -1,8 +1,10 @@
 # Configure Managed Namespaces
 
-Set both labels and both required annotations on **each** namespace. Use an RFC 3339 timestamp for `updateTimestamp`.
+Set `kelm.riftonix.io/managed: "true"` on **each** namespace you want Kelm to manage. `kelm.riftonix.io/env.name`, `kelm.riftonix.io/ttl.removal`, and `kelm.riftonix.io/updateTimestamp` are optional when omitted, but explicitly empty (`""`) or malformed values are rejected.
 
 ## Manage a Single Namespace
+
+A minimal managed namespace only needs the `managed` label. Kelm tracks it as `preview-app:standalone` using `DEFAULT_REMOVAL_TTL` (default `24h`) counted from the namespace creation timestamp:
 
 ```yaml
 apiVersion: v1
@@ -11,7 +13,17 @@ metadata:
   name: preview-app
   labels:
     kelm.riftonix.io/managed: "true"
-    kelm.riftonix.io/env.name: "preview-app"
+```
+
+Add optional annotations to override the TTL or record an explicit activity timestamp (RFC 3339):
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: preview-app
+  labels:
+    kelm.riftonix.io/managed: "true"
   annotations:
     kelm.riftonix.io/ttl.removal: "1h"
     kelm.riftonix.io/updateTimestamp: "2026-05-13T10:00:00Z"

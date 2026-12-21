@@ -28,12 +28,13 @@ helm upgrade kelm oci://ghcr.io/riftonix/charts/kelm --namespace kelm \
 
 ```sh
 helm upgrade kelm oci://ghcr.io/riftonix/charts/kelm --namespace kelm \
-  --set deployments.controller.containers.kelm.env.RETRY_DELAY=30m \
+  --set deployments.controller.containers.kelm.env.DEFAULT_REMOVAL_TTL=24h \
+  --set deployments.controller.containers.kelm.env.DELETION_RETRY_DELAY=30m \
   --set deployments.controller.containers.kelm.env.WATCH_RETRY_DELAY=10s \
   --set deployments.controller.containers.kelm.env.RESYNC_INTERVAL=5m
 ```
 
-`RETRY_DELAY` schedules another deletion attempt. A [resync](../explanation/architecture.md#watch-and-resync) can trigger it sooner. Hook Jobs have their own retry budget.
+`DEFAULT_REMOVAL_TTL` applies to managed namespaces that omit `kelm.riftonix.io/ttl.removal`. `DELETION_RETRY_DELAY` schedules another deletion attempt after a failed deletion. A [resync](../explanation/architecture.md#watch-and-resync) can trigger it sooner. Hook Jobs have their own retry budget.
 
 ## Configure Metrics, Probes, and Grafana Dashboard
 
@@ -111,9 +112,9 @@ The switch to `nxs-universal-chart` changed resource names (`kelm-controller`, `
 |---|---|
 | `image.tag` | `defaultImageTag` or `deployments.controller.containers.kelm.imageTag` |
 | `microservice.envs.*` | `deployments.controller.containers.kelm.env.*` |
-| `retryDelay` / `watchRetryDelay` / `resyncInterval` | `deployments.controller.containers.kelm.env.{RETRY_DELAY,WATCH_RETRY_DELAY,RESYNC_INTERVAL}` |
+| `retryDelay` / `watchRetryDelay` / `resyncInterval` | `deployments.controller.containers.kelm.env.{DELETION_RETRY_DELAY,WATCH_RETRY_DELAY,RESYNC_INTERVAL}` |
 | `hooks.enabled` / `hooks.serviceAccountName` | `generic.hooksRbac.enabled` + `deployments.controller.containers.kelm.env.{HOOKS_ENABLED,HOOKS_SERVICE_ACCOUNT_NAME}` |
-| `hooks.retries` / `hooks.activeDeadlineSeconds` | `deployments.controller.containers.kelm.env.{HOOKS_RETRIES,HOOKS_ACTIVE_DEADLINE_SECONDS}` |
+| `hooks.retries` / `hooks.activeDeadlineSeconds` | `deployments.controller.containers.kelm.env.{HOOKS_RETRIES,HOOKS_ACTIVE_DEADLINE}` |
 | `metrics.enabled` / `metrics.perEnvEnabled` | `services.metrics.disabled` + `deployments.controller.containers.kelm.env.{METRICS_ENABLED,METRICS_PER_ENV_ENABLED}` |
 | `metrics.serviceMonitor.enabled` | `nuc-kube-prometheus-stack.enabled` (or `nuc-victoria-metrics.enabled` for VictoriaMetrics) |
 | `metrics.grafanaDashboard.*` | `generic.grafanaDashboard.*` |

@@ -33,13 +33,14 @@ Override individual `env` keys or set them to `null` to remove them.
 | Key | Default | Description |
 |---|---|---|
 | `IGNORED_NAMESPACES` | `default, kube-system, kube-node-lease, kube-public, cert-manager` | Comma-separated namespace ignore list passed to the operator. |
-| `HOOKS_ENABLED` | `"false"` | Enable experimental removal hooks. Annotated groups are blocked while `"false"`. |
+| `DEFAULT_REMOVAL_TTL` | `"24h"` | Default removal TTL applied when a managed namespace omits `kelm.riftonix.io/ttl.removal`. Must be a positive Go duration. |
+| `HOOKS_ENABLED` | `"false"` | Enable experimental removal hooks (`"true"` or `"false"`). Annotated groups are blocked while `"false"`. |
 | `HOOKS_SERVICE_ACCOUNT_NAME` | `""` | Existing runner ServiceAccount in `kelm`. Required at runtime when hooks are enabled and must differ from the controller identity. |
 | `HOOKS_RETRIES` | `"3"` | Retry budget assigned to each hook Job through `backoffLimit`. Must be nonnegative. |
-| `HOOKS_ACTIVE_DEADLINE_SECONDS` | `"1800"` | Deadline for each entire hook Job, including retries. Must be positive. |
-| `RETRY_DELAY` | `"1h"` | Deletion retry timer. A resync can trigger an earlier attempt. |
-| `WATCH_RETRY_DELAY` | `"10s"` | Delay before reconnecting a closed namespace watch. |
-| `RESYNC_INTERVAL` | `"5m"` | Periodic full resync interval for managed namespaces. |
+| `HOOKS_ACTIVE_DEADLINE` | `"1800s"` | Deadline for each entire hook Job, including retries. Must be a positive whole-second Go duration (`>= 1s`). |
+| `DELETION_RETRY_DELAY` | `"1h"` | Deletion retry timer. Must be a positive Go duration. A resync can trigger an earlier attempt. |
+| `WATCH_RETRY_DELAY` | `"10s"` | Delay before reconnecting a closed namespace watch. Must be a positive Go duration. |
+| `RESYNC_INTERVAL` | `"5m"` | Periodic full resync interval for managed namespaces. Must be a positive Go duration. |
 | `HEALTH_ADDR` | `":8081"` | Always-on HTTP probe listener address for `/healthz` and `/readyz`. |
 | `METRICS_ENABLED` | `"true"` | Enable the Prometheus `/metrics` listener. |
 | `METRICS_ADDR` | `":9090"` | Prometheus `/metrics` listener address. |

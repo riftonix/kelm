@@ -1,6 +1,6 @@
 apiVersion: v2
-appVersion: 0.3.1
+appVersion: 0.4.0
 description: Kubernetes operator for automated TTL-based namespace lifecycle management
 name: kelm
 type: application
-version: 0.3.1
+version: 0.4.0

@@ -36,32 +36,29 @@ var deletingNamespacesMu sync.RWMutex
 var countdownsMu sync.Mutex
 var activeRemovals = make(map[string]struct{})
 var activeRemovalsMu sync.Mutex
+var trackedNamespaceEnvs = make(map[string]string)
+var trackedNamespaceEnvsMu sync.RWMutex
 
-func getRetryDelay() time.Duration {
-	return getDurationEnv("RETRY_DELAY", time.Hour)
+func getDeletionRetryDelay() time.Duration {
+	d, err := parsePositiveDurationEnv("DELETION_RETRY_DELAY", defaultDeletionRetryDelay)
+	if err != nil {
+		return defaultDeletionRetryDelay
+	}
+	return d
 }
 
 func getWatchRetryDelay() time.Duration {
-	return getDurationEnv("WATCH_RETRY_DELAY", 10*time.Second)
+	d, err := parsePositiveDurationEnv("WATCH_RETRY_DELAY", defaultWatchRetryDelay)
+	if err != nil {
+		return defaultWatchRetryDelay
+	}
+	return d
 }
 
 func getResyncInterval() time.Duration {
-	return getDurationEnv("RESYNC_INTERVAL", 5*time.Minute)
-}
-
-func getDurationEnv(name string, fallback time.Duration) time.Duration {
-	s := os.Getenv(name)
-	if s == "" {
-		return fallback
-	}
-	d, err := time.ParseDuration(s)
+	d, err := parsePositiveDurationEnv("RESYNC_INTERVAL", defaultResyncInterval)
 	if err != nil {
-		logrus.Warnf("Invalid %s %q, using %v: %v", name, s, fallback, err)
-		return fallback
-	}
-	if d <= 0 {
-		logrus.Warnf("Invalid %s %q, using %v: duration must be positive", name, s, fallback)
-		return fallback
+		return defaultResyncInterval
 	}
 	return d
 }
@@ -70,6 +67,14 @@ func Init() {
 	obsCfg, err := getObservabilityConfig()
 	if err != nil {
 		logrus.Errorf("Invalid observability configuration: %v", err)
+		os.Exit(1)
+	}
+	if _, err := getRuntimeConfig(); err != nil {
+		logrus.Errorf("Invalid runtime configuration: %v", err)
+		os.Exit(1)
+	}
+	if _, err := getHooksConfig(); err != nil {
+		logrus.Errorf("Invalid hooks configuration: %v", err)
 		os.Exit(1)
 	}
 
@@ -108,10 +113,15 @@ func runController(
 	obsCfg observabilityConfig,
 	onStarted controllerStartedHook,
 ) error {
+	runtimeCfg, err := getRuntimeConfig()
+	if err != nil {
+		return fmt.Errorf("invalid runtime configuration: %w", err)
+	}
 	hooksCfg, err := getHooksConfig()
 	if err != nil {
 		return fmt.Errorf("invalid hooks configuration: %w", err)
 	}
+	setIgnoredNamespaces(runtimeCfg.IgnoredNamespaces)
 
 	health := newHealthServer()
 	serverCtx, cancelServers := context.WithCancel(context.Background())
@@ -156,7 +166,8 @@ func runController(
 	}
 
 	logrus.Info("Operator launched")
-	logrus.Infof("Ignoring namespaces: %s", ignoredNamespaces)
+	logrus.Infof("Ignoring namespaces: %s", runtimeCfg.IgnoredNamespaces)
+	logrus.Infof("Default removal TTL: %v", runtimeCfg.DefaultRemovalTTL)
 	logrus.Infof("Hooks enabled: %v", hooksCfg.Enabled)
 	logrus.Infof("Health server listening on %s", healthSrv.Addr())
 	if obsCfg.MetricsEnabled {
@@ -164,9 +175,9 @@ func runController(
 	} else {
 		logrus.Info("Metrics server disabled")
 	}
-	logrus.Infof("Retry delay: %v", getRetryDelay())
-	logrus.Infof("Watch retry delay: %v", getWatchRetryDelay())
-	logrus.Infof("Resync interval: %v", getResyncInterval())
+	logrus.Infof("Deletion retry delay: %v", runtimeCfg.DeletionRetryDelay)
+	logrus.Infof("Watch retry delay: %v", runtimeCfg.WatchRetryDelay)
+	logrus.Infof("Resync interval: %v", runtimeCfg.ResyncInterval)
 
 	initial, err := collectEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
 	if err != nil {
@@ -175,6 +186,7 @@ func runController(
 	}
 
 	m.ReplaceSnapshot(initial.toMetricsSnapshot())
+	replaceTrackedNamespaceEnvs(initial)
 
 	countdowns := make([]CountdownCancel, 0, len(initial.Envs))
 	for _, env := range initial.Envs {
@@ -266,13 +278,21 @@ func handleNamespaceEventWithMetrics(client kubernetes.Interface, countdowns *[]
 		logrus.Debugf("Ignoring event %s for namespace %s (deletion in progress)", event.Type, ns.Name)
 		return
 	}
+	prevEnvName, hadPrevEnv := getTrackedNamespaceEnv(ns.Name)
 	if event.Type == watch.Deleted {
 		m.ClearInvalidNamespace(ns.Name)
+		deleteTrackedNamespaceEnv(ns.Name)
 	}
 	namespace, err := handleNamespace(*ns)
 	if err != nil && !kerrors.IsNotFound(err) {
 		logrus.Warningf("%v", err)
-		if event.Type != watch.Deleted && !isIgnoredNamespace(ns.Name) && ns.Labels["kelm.riftonix.io/managed"] == "true" {
+		if event.Type == watch.Deleted {
+			if hadPrevEnv {
+				reconcileEnv(client, countdowns, prevEnvName, m)
+			}
+			return
+		}
+		if !isIgnoredNamespace(ns.Name) && ns.Labels["kelm.riftonix.io/managed"] == "true" {
 			inv := invalidNamespaceSnapshot(*ns)
 			m.SetInvalidNamespace(inv.EnvName, inv.Namespace)
 		}
@@ -280,22 +300,42 @@ func handleNamespaceEventWithMetrics(client kubernetes.Interface, countdowns *[]
 	}
 	m.ClearInvalidNamespace(ns.Name)
 	envName := namespace.EnvName
-	logrus.Infof("Event %s for namespace %s with env.name=%s", event.Type, ns.Name, envName)
+	logrus.Infof("Event %s for namespace %s with env=%s", event.Type, ns.Name, envName)
 
-	// Cancel existing countdowns for this env and recalculate
+	if event.Type == watch.Deleted {
+		deleteTrackedNamespaceEnv(ns.Name)
+	} else {
+		setTrackedNamespaceEnv(ns.Name, envName)
+	}
+
+	if hadPrevEnv && prevEnvName != envName {
+		reconcileEnv(client, countdowns, prevEnvName, m)
+	}
+	reconcileEnv(client, countdowns, envName, m)
+}
+
+func reconcileEnv(client kubernetes.Interface, countdowns *[]CountdownCancel, envName string, m *metrics.Metrics) {
 	cancelCountdownsForEnv(countdowns, envName)
 
-	res, err := collectEnvs(client, labels.Set{
-		"kelm.riftonix.io/managed":  "true",
-		"kelm.riftonix.io/env.name": envName,
-	})
+	var (
+		res envCollectionResult
+		err error
+	)
+	if isStandaloneEnvName(envName) {
+		res, err = collectStandaloneEnv(client, standaloneNamespaceName(envName))
+	} else {
+		res, err = collectEnvs(client, labels.Set{
+			"kelm.riftonix.io/managed":  "true",
+			"kelm.riftonix.io/env.name": envName,
+		})
+	}
 	if kerrors.IsNotFound(err) {
 		m.DeleteEnv(envName)
 		logrus.Infof("Env '%s' was empty and removed", envName)
 		return
 	}
 	if err != nil {
-		logrus.Errorf("Failed to get namespaces for env.name=%s: %v", envName, err)
+		logrus.Errorf("Failed to get namespaces for env=%s: %v", envName, err)
 		return
 	}
 
@@ -304,11 +344,17 @@ func handleNamespaceEventWithMetrics(client kubernetes.Interface, countdowns *[]
 	}
 
 	if env, ok := res.Envs[envName]; ok {
+		for _, ns := range env.Namespaces {
+			setTrackedNamespaceEnv(ns, envName)
+		}
 		m.UpsertEnv(env.toMetricsSnapshot())
 		startCountdownWithMetrics(client, countdowns, env, int(env.RemainingTtl.Seconds()), m)
 		return
 	}
 	if blockedEnv, blocked := res.BlockedEnvs[envName]; blocked {
+		for _, ns := range blockedEnv.Namespaces {
+			setTrackedNamespaceEnv(ns, envName)
+		}
 		m.SetBlockedEnv(blockedEnv.Name, blockedEnv.Reason, blockedEnv.Namespaces)
 		return
 	}
@@ -338,6 +384,7 @@ func resyncCountdownsWithMetrics(client kubernetes.Interface, countdowns *[]Coun
 	}
 	cancelAllCountdowns(countdowns)
 	m.ReplaceSnapshot(res.toMetricsSnapshot())
+	replaceTrackedNamespaceEnvs(res)
 	for _, env := range res.Envs {
 		startCountdownWithMetrics(client, countdowns, env, int(env.RemainingTtl.Seconds()), m)
 	}
@@ -387,7 +434,7 @@ func cancelAllCountdowns(countdowns *[]CountdownCancel) {
 }
 
 // makeDeleteCallback builds the deletion callback for an env.
-// Namespace deletion failures are retried after RETRY_DELAY.
+// Namespace deletion failures are retried after DELETION_RETRY_DELAY.
 func makeDeleteCallback(client kubernetes.Interface, countdowns *[]CountdownCancel, env Env) DeleteNamespacesCallback {
 	return makeDeleteCallbackWithMetrics(client, countdowns, env, nil)
 }
@@ -445,6 +492,7 @@ func makeDeleteCallbackWithMetrics(client kubernetes.Interface, countdowns *[]Co
 			runHookPhaseWithMetrics(client, env.Name, metrics.HookPhasePost, env.Hooks.Post, config, m)
 		}
 		m.DeleteEnv(env.Name)
+		deleteTrackedNamespaceEnvsForEnv(namespaces, env.Name)
 		m.RecordEnvironmentRemoval(metrics.RemovalResultSuccess)
 	}
 }
@@ -484,12 +532,64 @@ func isNamespaceDeleting(namespace string) bool {
 	return exists
 }
 
+func resetTrackedNamespaceEnvs() {
+	trackedNamespaceEnvsMu.Lock()
+	trackedNamespaceEnvs = make(map[string]string)
+	trackedNamespaceEnvsMu.Unlock()
+}
+
+func replaceTrackedNamespaceEnvs(res envCollectionResult) {
+	tracked := make(map[string]string)
+	for envName, env := range res.Envs {
+		for _, ns := range env.Namespaces {
+			tracked[ns] = envName
+		}
+	}
+	for envName, blocked := range res.BlockedEnvs {
+		for _, ns := range blocked.Namespaces {
+			tracked[ns] = envName
+		}
+	}
+	trackedNamespaceEnvsMu.Lock()
+	trackedNamespaceEnvs = tracked
+	trackedNamespaceEnvsMu.Unlock()
+}
+
+func getTrackedNamespaceEnv(namespace string) (string, bool) {
+	trackedNamespaceEnvsMu.RLock()
+	defer trackedNamespaceEnvsMu.RUnlock()
+	envName, ok := trackedNamespaceEnvs[namespace]
+	return envName, ok
+}
+
+func setTrackedNamespaceEnv(namespace, envName string) {
+	trackedNamespaceEnvsMu.Lock()
+	trackedNamespaceEnvs[namespace] = envName
+	trackedNamespaceEnvsMu.Unlock()
+}
+
+func deleteTrackedNamespaceEnv(namespace string) {
+	trackedNamespaceEnvsMu.Lock()
+	delete(trackedNamespaceEnvs, namespace)
+	trackedNamespaceEnvsMu.Unlock()
+}
+
+func deleteTrackedNamespaceEnvsForEnv(namespaces []string, envName string) {
+	trackedNamespaceEnvsMu.Lock()
+	defer trackedNamespaceEnvsMu.Unlock()
+	for _, ns := range namespaces {
+		if trackedNamespaceEnvs[ns] == envName {
+			delete(trackedNamespaceEnvs, ns)
+		}
+	}
+}
+
 func scheduleRetry(client kubernetes.Interface, countdowns *[]CountdownCancel, env Env) {
 	scheduleRetryWithMetrics(client, countdowns, env, nil)
 }
 
 func scheduleRetryWithMetrics(client kubernetes.Interface, countdowns *[]CountdownCancel, env Env, m *metrics.Metrics) {
-	delay := getRetryDelay()
+	delay := getDeletionRetryDelay()
 	logrus.Infof("Scheduling retry deletion for env '%s' in %v", env.Name, delay)
 	startCountdownWithMetrics(client, countdowns, env, int(delay.Seconds()), m)
 }

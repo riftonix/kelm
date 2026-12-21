@@ -3,9 +3,9 @@ package kelm
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"kelm/internal/metrics"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 	core "k8s.io/api/core/v1"
+	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
@@ -83,7 +84,7 @@ func (r envCollectionResult) toMetricsSnapshot() metrics.Snapshot {
 func invalidNamespaceSnapshot(ns core.Namespace) metrics.InvalidNamespaceSnapshot {
 	envName := ns.Labels["kelm.riftonix.io/env.name"]
 	if envName == "" {
-		envName = ns.Name
+		envName = standaloneEnvName(ns.Name)
 	}
 	return metrics.InvalidNamespaceSnapshot{
 		EnvName:   envName,
@@ -108,31 +109,37 @@ func blockedEnvSnapshot(rawEnv RawEnv, reason string) metrics.BlockedEnvSnapshot
 	}
 }
 
-func getIgnoredNamespaces() []string {
-	ignoredNamespaces := os.Getenv("IGNORED_NAMESPACES")
-	defaultIgnoredNamespaces := []string{"default", "kube-system", "kube-node-lease", "kube-public"}
-	if ignoredNamespaces == "" {
-		return defaultIgnoredNamespaces
-	}
-	parts := strings.Split(ignoredNamespaces, ",")
-	var result []string
-	for _, p := range parts {
-		trimmed := strings.TrimSpace(p)
-		if trimmed != "" {
-			result = append(result, trimmed)
-		}
-	}
-	if len(result) == 0 {
-		return defaultIgnoredNamespaces
-	}
-	return result
+var (
+	ignoredNamespacesMu sync.RWMutex
+	ignoredNamespaces   = slices.Clone(defaultIgnoredNamespaces)
+)
+
+const (
+	kelmNamespace       = "kelm"
+	standaloneEnvSuffix = ":standalone"
+)
+
+func standaloneEnvName(namespace string) string {
+	return namespace + standaloneEnvSuffix
 }
 
-var ignoredNamespaces = getIgnoredNamespaces()
+func isStandaloneEnvName(envName string) bool {
+	return strings.HasSuffix(envName, standaloneEnvSuffix)
+}
 
-const kelmNamespace = "kelm"
+func standaloneNamespaceName(envName string) string {
+	return strings.TrimSuffix(envName, standaloneEnvSuffix)
+}
+
+func setIgnoredNamespaces(namespaces []string) {
+	ignoredNamespacesMu.Lock()
+	defer ignoredNamespacesMu.Unlock()
+	ignoredNamespaces = slices.Clone(namespaces)
+}
 
 func isIgnoredNamespace(name string) bool {
+	ignoredNamespacesMu.RLock()
+	defer ignoredNamespacesMu.RUnlock()
 	return slices.Contains(ignoredNamespaces, name)
 }
 
@@ -141,29 +148,48 @@ func handleNamespace(ns core.Namespace) (RawEnvPart, error) {
 		return RawEnvPart{}, fmt.Errorf("namespace %s is in ignored list", ns.Name)
 	}
 	isManaged := ns.Labels["kelm.riftonix.io/managed"]
-	envName := ns.Labels["kelm.riftonix.io/env.name"]
-	ttl := ns.Annotations["kelm.riftonix.io/ttl.removal"]
-	updateTimestamp := ns.Annotations["kelm.riftonix.io/updateTimestamp"]
 	var rawEnvPart RawEnvPart
 	if isManaged != "true" {
 		return rawEnvPart, fmt.Errorf("namespace %s label kelm.riftonix.io/managed is not true", ns.Name)
 	}
-	if envName == "" {
-		return rawEnvPart, fmt.Errorf("namespace %s has empty label kelm.riftonix.io/env.name", ns.Name)
+
+	envName, hasEnvName := ns.Labels["kelm.riftonix.io/env.name"]
+	if hasEnvName {
+		if envName == "" {
+			return rawEnvPart, fmt.Errorf("namespace %s has empty label kelm.riftonix.io/env.name", ns.Name)
+		}
+	} else {
+		envName = standaloneEnvName(ns.Name)
 	}
-	if ttl == "" {
-		return rawEnvPart, fmt.Errorf("namespace %s has empty annotation kelm.riftonix.io/ttl.removal", ns.Name)
+
+	ttl, hasTTL := ns.Annotations["kelm.riftonix.io/ttl.removal"]
+	if hasTTL {
+		if ttl == "" {
+			return rawEnvPart, fmt.Errorf("namespace %s has empty annotation kelm.riftonix.io/ttl.removal", ns.Name)
+		}
+		if _, err := time.ParseDuration(ttl); err != nil {
+			return rawEnvPart, fmt.Errorf("failed to parse namespace %s annotation kelm.riftonix.io/ttl.removal '%s': %w", ns.Name, ttl, err)
+		}
+	} else {
+		_, defaultTTLValue, err := getDefaultRemovalTTL()
+		if err != nil {
+			return rawEnvPart, err
+		}
+		ttl = defaultTTLValue
 	}
-	if _, err := time.ParseDuration(ttl); err != nil {
-		return rawEnvPart, fmt.Errorf("failed to parse namespace %s annotation kelm.riftonix.io/ttl.removal '%s': %w", ns.Name, ttl, err)
+
+	var parsedUpdateTimestamp time.Time
+	if updateTimestamp, hasUpdateTimestamp := ns.Annotations["kelm.riftonix.io/updateTimestamp"]; hasUpdateTimestamp {
+		if updateTimestamp == "" {
+			return rawEnvPart, fmt.Errorf("namespace %s has empty annotation kelm.riftonix.io/updateTimestamp", ns.Name)
+		}
+		var err error
+		parsedUpdateTimestamp, err = timer.ParseTime(updateTimestamp)
+		if err != nil {
+			return rawEnvPart, fmt.Errorf("failed to parse namespace %s annotation kelm.riftonix.io/updateTimestamp '%s': %w", ns.Name, updateTimestamp, err)
+		}
 	}
-	if updateTimestamp == "" {
-		return rawEnvPart, fmt.Errorf("namespace %s has empty annotation kelm.riftonix.io/updateTimestamp", ns.Name)
-	}
-	parsedUpdateTimestamp, err := timer.ParseTime(updateTimestamp)
-	if err != nil {
-		return rawEnvPart, fmt.Errorf("failed to parse namespace %s annotation kelm.riftonix.io/updateTimestamp '%s': %w", ns.Name, updateTimestamp, err)
-	}
+
 	rawEnvPart.Name = ns.Name
 	rawEnvPart.IsManaged = true
 	rawEnvPart.EnvName = envName
@@ -231,6 +257,14 @@ func getEnvs(client kubernetes.Interface, labelsSet labels.Set) (map[string]Env,
 	return result.Envs, nil
 }
 
+func newEmptyEnvCollectionResult() envCollectionResult {
+	return envCollectionResult{
+		Envs:              make(map[string]Env),
+		BlockedEnvs:       make(map[string]metrics.BlockedEnvSnapshot),
+		InvalidNamespaces: make(map[string]metrics.InvalidNamespaceSnapshot),
+	}
+}
+
 func collectEnvs(client kubernetes.Interface, labelsSet labels.Set) (envCollectionResult, error) {
 	filter := meta.ListOptions{
 		LabelSelector: labels.SelectorFromSet(labelsSet).String(),
@@ -240,13 +274,24 @@ func collectEnvs(client kubernetes.Interface, labelsSet labels.Set) (envCollecti
 	if err != nil {
 		return envCollectionResult{}, err
 	}
-	result := envCollectionResult{
-		Envs:              make(map[string]Env),
-		BlockedEnvs:       make(map[string]metrics.BlockedEnvSnapshot),
-		InvalidNamespaces: make(map[string]metrics.InvalidNamespaceSnapshot),
+	return collectEnvsFromNamespaces(namespaces.Items)
+}
+
+func collectStandaloneEnv(client kubernetes.Interface, namespaceName string) (envCollectionResult, error) {
+	ns, err := client.CoreV1().Namespaces().Get(context.Background(), namespaceName, meta.GetOptions{})
+	if kerrors.IsNotFound(err) {
+		return newEmptyEnvCollectionResult(), nil
 	}
+	if err != nil {
+		return envCollectionResult{}, err
+	}
+	return collectEnvsFromNamespaces([]core.Namespace{*ns})
+}
+
+func collectEnvsFromNamespaces(namespaces []core.Namespace) (envCollectionResult, error) {
+	result := newEmptyEnvCollectionResult()
 	rawEnvs := make(map[string]RawEnv)
-	for _, ns := range namespaces.Items {
+	for _, ns := range namespaces {
 		rawEnvPart, err := handleNamespace(ns)
 		if err != nil {
 			logrus.Warningf("%v", err)
@@ -304,12 +349,15 @@ func collectEnvs(client kubernetes.Interface, labelsSet labels.Set) (envCollecti
 		}
 		env.CreationTimestamp = rawEnv.CreationTimestamp
 		env.UpdateTimestamp = rawEnv.UpdateTimestamp
-		logrus.WithFields(logrus.Fields{
+		logFields := logrus.Fields{
 			"Namespaces":        env.Namespaces,
 			"RemainingTtl":      env.RemainingTtl,
 			"CreationTimestamp": env.CreationTimestamp,
-			"UpdateTimestamp":   env.UpdateTimestamp,
-		}).Infof("Env '%s' updated", env.Name)
+		}
+		if !env.UpdateTimestamp.IsZero() {
+			logFields["UpdateTimestamp"] = env.UpdateTimestamp
+		}
+		logrus.WithFields(logFields).Infof("Env '%s' updated", env.Name)
 		result.Envs[rawEnv.Name] = env
 	}
 	return result, nil
