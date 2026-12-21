@@ -11,42 +11,25 @@
 - **Removal hooks** *(experimental):* Run Kubernetes Jobs before and after cleanup.
 - **Observability:** Track environments and removals with Prometheus metrics and the bundled Grafana dashboard.
 
-## Getting Started
+## Quick Start
 
-Install the latest release:
+Install the latest release, create a demo namespace with a 15-second TTL, and wait for Kelm to delete it:
 
 ```sh
 helm install kelm oci://ghcr.io/riftonix/charts/kelm -n kelm --create-namespace --wait
-```
-
-Create a managed namespace with a 15-second TTL:
-
-```sh
-kubectl create -f - <<EOF
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: kelm-demo
-  labels:
-    kelm.riftonix.io/managed: "true"
-    kelm.riftonix.io/env.name: "kelm-demo"
-  annotations:
-    kelm.riftonix.io/ttl.removal: "15s"
-    kelm.riftonix.io/updateTimestamp: "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-EOF
-```
-
-Wait for Kelm to delete the namespace:
-
-```sh
+kubectl create namespace kelm-demo
+kubectl label namespace kelm-demo kelm.riftonix.io/managed=true
+kubectl annotate namespace kelm-demo kelm.riftonix.io/ttl.removal=15s
 kubectl wait --for=delete namespace/kelm-demo --timeout=5m
 ```
 
+For a complete walkthrough covering grouping, extending TTL, and verifying controller logs, see the [Getting Started guide](docs/tutorials/getting-started.md).
+
 ## Namespace Configuration
 
-Set the [required labels and annotations](docs/reference/labels-and-annotations.md) on each namespace. Use the same `kelm.riftonix.io/env.name` to group them into one environment.
+Only `kelm.riftonix.io/managed: "true"` is required. Without additional metadata, Kelm tracks the namespace as a standalone environment (`<namespace>:standalone`) using `DEFAULT_REMOVAL_TTL` (default `24h`) counted from its creation time.
 
-To [extend the whole environment](docs/how-to/configure-managed-namespaces.md#extend-an-environment), set `kelm.riftonix.io/updateTimestamp` on one member to the current time in RFC 3339 format before the TTL expires.
+Set optional [labels and annotations](docs/reference/labels-and-annotations.md) to customize `kelm.riftonix.io/ttl.removal`, group multiple namespaces under the same `kelm.riftonix.io/env.name`, or [extend the whole environment](docs/how-to/configure-managed-namespaces.md#extend-an-environment) with `kelm.riftonix.io/updateTimestamp`.
 
 ## How It Works
 

@@ -1,20 +1,20 @@
 # Labels and Annotations
 
-Kelm manages only namespaces that match the required Kelm contract.
+Kelm manages namespaces labeled `kelm.riftonix.io/managed: "true"` and ignores all others. Other labels and annotations are optional when omitted, while explicitly present empty (`""`) or malformed values are rejected as `invalid_annotations`.
 
 ## Labels
 
 | Key | Required | Description |
 |---|---:|---|
 | `kelm.riftonix.io/managed` | yes | Must be set to `"true"` for Kelm to manage the namespace. |
-| `kelm.riftonix.io/env.name` | yes | Environment group name. Namespaces with the same value are deleted together. |
+| `kelm.riftonix.io/env.name` | no | Environment group name. Namespaces with the same value are deleted together. When omitted, the namespace is isolated as `<namespace>:standalone` and never linked with any other namespace. Explicitly empty values (`""`) are rejected. |
 
 ## Annotations
 
 | Key | Required | Description |
 |---|---:|---|
-| `kelm.riftonix.io/ttl.removal` | yes | TTL before environment removal. Uses Go duration syntax such as `30m`, `1h`, or `24h`. |
-| `kelm.riftonix.io/updateTimestamp` | yes | RFC 3339 timestamp, e.g. `2026-05-13T10:00:00Z`. A later update extends the group lifetime. |
+| `kelm.riftonix.io/ttl.removal` | no | TTL before environment removal. Uses Go duration syntax such as `30m`, `1h`, or `24h`. Defaults to `DEFAULT_REMOVAL_TTL` (`24h`) when omitted. Explicitly empty (`""`) or unparseable values are rejected. |
+| `kelm.riftonix.io/updateTimestamp` | no | RFC 3339 timestamp, e.g. `2026-05-13T10:00:00Z`. A later update extends the environment lifetime. When omitted, expiry is counted from the namespace creation timestamp. Explicitly empty (`""`) or malformed values are rejected. |
 | `kelm.riftonix.io/hooks.pre` | no | Nonempty YAML list of experimental Jobs to run before namespace deletion. |
 | `kelm.riftonix.io/hooks.post` | no | Nonempty YAML list of experimental Jobs to run after all target namespaces are gone. |
 

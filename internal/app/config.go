@@ -4,19 +4,121 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
-	defaultHookRetries               int32 = 3
-	defaultHookActiveDeadlineSeconds int64 = 1800
+	defaultRemovalTTLValue = "24h"
+	defaultRemovalTTL      = 24 * time.Hour
+
+	defaultDeletionRetryDelay = time.Hour
+	defaultWatchRetryDelay    = 10 * time.Second
+	defaultResyncInterval     = 5 * time.Minute
+
+	defaultHookRetries        int32         = 3
+	defaultHookActiveDeadline time.Duration = 1800 * time.Second
 
 	defaultHealthAddr           = ":8081"
 	defaultMetricsEnabled       = true
 	defaultMetricsAddr          = ":9090"
 	defaultMetricsPerEnvEnabled = true
 )
+
+var defaultIgnoredNamespaces = []string{"default", "kube-system", "kube-node-lease", "kube-public"}
+
+type runtimeConfig struct {
+	DefaultRemovalTTL      time.Duration
+	DefaultRemovalTTLValue string
+	DeletionRetryDelay     time.Duration
+	WatchRetryDelay        time.Duration
+	ResyncInterval         time.Duration
+	IgnoredNamespaces      []string
+}
+
+func getRuntimeConfig() (runtimeConfig, error) {
+	defaultTTL, defaultTTLValue, err := getDefaultRemovalTTL()
+	if err != nil {
+		return runtimeConfig{}, err
+	}
+
+	deletionRetryDelay, err := parsePositiveDurationEnv("DELETION_RETRY_DELAY", defaultDeletionRetryDelay)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
+
+	watchRetryDelay, err := parsePositiveDurationEnv("WATCH_RETRY_DELAY", defaultWatchRetryDelay)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
+
+	resyncInterval, err := parsePositiveDurationEnv("RESYNC_INTERVAL", defaultResyncInterval)
+	if err != nil {
+		return runtimeConfig{}, err
+	}
+
+	ignored, err := parseIgnoredNamespaces()
+	if err != nil {
+		return runtimeConfig{}, err
+	}
+
+	return runtimeConfig{
+		DefaultRemovalTTL:      defaultTTL,
+		DefaultRemovalTTLValue: defaultTTLValue,
+		DeletionRetryDelay:     deletionRetryDelay,
+		WatchRetryDelay:        watchRetryDelay,
+		ResyncInterval:         resyncInterval,
+		IgnoredNamespaces:      ignored,
+	}, nil
+}
+
+func getDefaultRemovalTTL() (time.Duration, string, error) {
+	value := os.Getenv("DEFAULT_REMOVAL_TTL")
+	if value == "" {
+		return defaultRemovalTTL, defaultRemovalTTLValue, nil
+	}
+	d, err := parsePositiveDurationEnv("DEFAULT_REMOVAL_TTL", defaultRemovalTTL)
+	if err != nil {
+		return 0, "", err
+	}
+	return d, value, nil
+}
+
+func parsePositiveDurationEnv(name string, defaultValue time.Duration) (time.Duration, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return defaultValue, nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %w", name, value, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("invalid %s %q: duration must be positive", name, value)
+	}
+	return d, nil
+}
+
+func parseIgnoredNamespaces() ([]string, error) {
+	raw := os.Getenv("IGNORED_NAMESPACES")
+	if raw == "" {
+		return slices.Clone(defaultIgnoredNamespaces), nil
+	}
+	parts := strings.Split(raw, ",")
+	result := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("invalid IGNORED_NAMESPACES %q: must contain at least one namespace name", raw)
+	}
+	return result, nil
+}
 
 type observabilityConfig struct {
 	HealthAddr           string
@@ -113,18 +215,23 @@ func normalizeWildcardHost(host string) string {
 }
 
 type hooksConfig struct {
-	Enabled               bool
-	ServiceAccountName    string
-	Retries               int32
-	ActiveDeadlineSeconds int64
+	Enabled            bool
+	ServiceAccountName string
+	Retries            int32
+	ActiveDeadline     time.Duration
 }
 
 func getHooksConfig() (hooksConfig, error) {
+	enabled, err := parseStrictBoolEnv("HOOKS_ENABLED", false)
+	if err != nil {
+		return hooksConfig{}, err
+	}
+
 	config := hooksConfig{
-		Enabled:               os.Getenv("HOOKS_ENABLED") == "true",
-		ServiceAccountName:    os.Getenv("HOOKS_SERVICE_ACCOUNT_NAME"),
-		Retries:               defaultHookRetries,
-		ActiveDeadlineSeconds: defaultHookActiveDeadlineSeconds,
+		Enabled:            enabled,
+		ServiceAccountName: os.Getenv("HOOKS_SERVICE_ACCOUNT_NAME"),
+		Retries:            defaultHookRetries,
+		ActiveDeadline:     defaultHookActiveDeadline,
 	}
 
 	if value := os.Getenv("HOOKS_RETRIES"); value != "" {
@@ -138,15 +245,18 @@ func getHooksConfig() (hooksConfig, error) {
 		config.Retries = int32(retries)
 	}
 
-	if value := os.Getenv("HOOKS_ACTIVE_DEADLINE_SECONDS"); value != "" {
-		seconds, err := strconv.ParseInt(value, 10, 64)
+	if value := os.Getenv("HOOKS_ACTIVE_DEADLINE"); value != "" {
+		deadline, err := time.ParseDuration(value)
 		if err != nil {
-			return hooksConfig{}, fmt.Errorf("invalid HOOKS_ACTIVE_DEADLINE_SECONDS %q: %w", value, err)
+			return hooksConfig{}, fmt.Errorf("invalid HOOKS_ACTIVE_DEADLINE %q: %w", value, err)
 		}
-		if seconds <= 0 {
-			return hooksConfig{}, fmt.Errorf("invalid HOOKS_ACTIVE_DEADLINE_SECONDS %q: must be positive", value)
+		if deadline < time.Second {
+			return hooksConfig{}, fmt.Errorf("invalid HOOKS_ACTIVE_DEADLINE %q: must be at least 1s", value)
 		}
-		config.ActiveDeadlineSeconds = seconds
+		if deadline%time.Second != 0 {
+			return hooksConfig{}, fmt.Errorf("invalid HOOKS_ACTIVE_DEADLINE %q: must be a whole number of seconds", value)
+		}
+		config.ActiveDeadline = deadline
 	}
 
 	if config.Enabled && config.ServiceAccountName == "" {

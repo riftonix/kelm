@@ -1,6 +1,6 @@
 # Architecture
 
-Kelm groups namespaces labeled `kelm.riftonix.io/managed=true` by `kelm.riftonix.io/env.name`. Each environment has one [expiry time](ttl-and-env-grouping.md).
+Kelm groups namespaces labeled `kelm.riftonix.io/managed=true` by `kelm.riftonix.io/env.name`, or tracks them individually as `<namespace>:standalone` when `env.name` is omitted. Each environment has one [expiry time](ttl-and-env-grouping.md).
 
 ```mermaid
 flowchart TD
@@ -44,6 +44,6 @@ flowchart TD
     E -->|No| F[Record timeout]
 ```
 
-`NotFound` counts as success. On timeout or other errors, Kelm skips [post-hooks](removal-hooks.md) and schedules a group retry with `RETRY_DELAY`. A resync can replace that timer and retry an expired group sooner.
+`NotFound` counts as success. On timeout or other errors, Kelm skips [post-hooks](removal-hooks.md) and schedules a group retry with `DELETION_RETRY_DELAY`. A resync can replace that timer and retry an expired group sooner.
 
 Independent groups can run concurrently. An in-memory guard prevents overlapping removals of the same group within one process. The chart uses one replica and `Recreate` to keep a single scheduler.

@@ -23,7 +23,7 @@ func configureHookExecution(t *testing.T) {
 	resetHooksConfigEnv(t)
 	t.Setenv("HOOKS_ENABLED", "true")
 	t.Setenv("HOOKS_SERVICE_ACCOUNT_NAME", "hook-runner")
-	t.Setenv("RETRY_DELAY", "1h")
+	t.Setenv("DELETION_RETRY_DELAY", "1h")
 }
 
 func testHookStep(name string) HookStep {
@@ -121,6 +121,27 @@ func TestMakeDeleteCallbackCreatesJobWithExpectedFields(t *testing.T) {
 	if container.Image != step.Image || len(container.Command) != 1 || container.Command[0] != "/cleanup" ||
 		len(container.Args) != 1 || container.Args[0] != "--confirm" {
 		t.Errorf("Expected the saved command without substitution, got %+v", container)
+	}
+}
+
+func TestMakeDeleteCallbackUsesCustomHooksActiveDeadline(t *testing.T) {
+	configureHookExecution(t)
+	t.Setenv("HOOKS_ACTIVE_DEADLINE", "40m")
+	client := newTerminalHookClient(batch.JobComplete)
+	env := Env{
+		Name:       "env1",
+		Namespaces: []string{"target"},
+		Hooks:      &HookPlan{Pre: []HookStep{testHookStep("cleanup")}},
+	}
+	var countdowns []CountdownCancel
+	makeDeleteCallback(client, &countdowns, env)(env.Namespaces)
+
+	jobs := createdHookJobs(t, client)
+	if len(jobs) != 1 {
+		t.Fatalf("Expected one Job, got %d", len(jobs))
+	}
+	if jobs[0].Spec.ActiveDeadlineSeconds == nil || *jobs[0].Spec.ActiveDeadlineSeconds != 2400 {
+		t.Errorf("Expected active deadline 2400, got %v", jobs[0].Spec.ActiveDeadlineSeconds)
 	}
 }
 

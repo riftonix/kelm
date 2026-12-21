@@ -19,7 +19,7 @@ helm install kelm oci://ghcr.io/riftonix/charts/kelm \
 
 ## Create a Managed Namespace
 
-Save this as `namespace.yaml`. Use a new, disposable namespace: Kelm will delete it and its contents after 30 minutes.
+Only `kelm.riftonix.io/managed: "true"` is required (which defaults to `DEFAULT_REMOVAL_TTL`, `24h`, counted from namespace creation time as `<namespace>:standalone`). Save this as `namespace.yaml` to also set an explicit environment name, a 30-minute TTL, and an update timestamp. Use a new, disposable namespace: Kelm will delete it and its contents after 30 minutes.
 
 ```yaml
 apiVersion: v1

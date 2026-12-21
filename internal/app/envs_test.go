@@ -20,23 +20,26 @@ import (
 func TestHandleNamespace(t *testing.T) {
 	validTime := time.Now().UTC().Format(time.RFC3339)
 
-	baseNamespace := core.Namespace{
-		ObjectMeta: meta.ObjectMeta{
-			Name: "test-ns",
-			Labels: map[string]string{
-				"kelm.riftonix.io/managed":  "true",
-				"kelm.riftonix.io/env.name": "env1",
+	newBaseNamespace := func() core.Namespace {
+		return core.Namespace{
+			ObjectMeta: meta.ObjectMeta{
+				Name: "test-ns",
+				Labels: map[string]string{
+					"kelm.riftonix.io/managed":  "true",
+					"kelm.riftonix.io/env.name": "env1",
+				},
+				Annotations: map[string]string{
+					"kelm.riftonix.io/ttl.removal":     "1h",
+					"kelm.riftonix.io/updateTimestamp": validTime,
+				},
+				CreationTimestamp: meta.Time{Time: time.Now().Add(-2 * time.Hour)},
 			},
-			Annotations: map[string]string{
-				"kelm.riftonix.io/ttl.removal":     "1h",
-				"kelm.riftonix.io/updateTimestamp": validTime,
-			},
-			CreationTimestamp: meta.Time{Time: time.Now().Add(-2 * time.Hour)},
-		},
+		}
 	}
 
 	t.Run("valid namespace", func(t *testing.T) {
-		namespace, err := handleNamespace(baseNamespace)
+		resetRuntimeConfigEnv(t)
+		namespace, err := handleNamespace(newBaseNamespace())
 		if err != nil {
 			t.Fatalf("Expected no error, got %v", err)
 		}
@@ -45,8 +48,56 @@ func TestHandleNamespace(t *testing.T) {
 		}
 	})
 
+	t.Run("minimal managed namespace uses defaults", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := core.Namespace{
+			ObjectMeta: meta.ObjectMeta{
+				Name: "minimal-ns",
+				Labels: map[string]string{
+					"kelm.riftonix.io/managed": "true",
+				},
+				CreationTimestamp: meta.Time{Time: time.Now().Add(-time.Hour)},
+			},
+		}
+		part, err := handleNamespace(ns)
+		if err != nil {
+			t.Fatalf("Expected no error, got %v", err)
+		}
+		if part.EnvName != "minimal-ns:standalone" {
+			t.Errorf("EnvName = %q, want %q", part.EnvName, "minimal-ns:standalone")
+		}
+		if part.Ttl != "24h" {
+			t.Errorf("Ttl = %q, want %q", part.Ttl, "24h")
+		}
+		if !part.UpdateTimestamp.IsZero() {
+			t.Errorf("Expected zero UpdateTimestamp when omitted, got %v", part.UpdateTimestamp)
+		}
+	})
+
+	t.Run("minimal managed namespace uses custom DEFAULT_REMOVAL_TTL", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		t.Setenv("DEFAULT_REMOVAL_TTL", "12h")
+		ns := core.Namespace{
+			ObjectMeta: meta.ObjectMeta{
+				Name: "custom-default-ns",
+				Labels: map[string]string{
+					"kelm.riftonix.io/managed": "true",
+				},
+				CreationTimestamp: meta.Time{Time: time.Now().Add(-time.Hour)},
+			},
+		}
+		part, err := handleNamespace(ns)
+		if err != nil {
+			t.Fatalf("Expected no error, got %v", err)
+		}
+		if part.Ttl != "12h" {
+			t.Errorf("Ttl = %q, want %q", part.Ttl, "12h")
+		}
+	})
+
 	t.Run("not managed", func(t *testing.T) {
-		ns := baseNamespace
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
 		ns.Labels["kelm.riftonix.io/managed"] = "false"
 		_, err := handleNamespace(ns)
 		if err == nil || err.Error() == "" {
@@ -54,26 +105,59 @@ func TestHandleNamespace(t *testing.T) {
 		}
 	})
 
-	t.Run("missing env.name", func(t *testing.T) {
-		ns := baseNamespace
-		delete(ns.Labels, "kelm.riftonix.io/env.name")
+	t.Run("missing managed label", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		delete(ns.Labels, "kelm.riftonix.io/managed")
 		_, err := handleNamespace(ns)
 		if err == nil || err.Error() == "" {
-			t.Error("Expected error for missing env.name")
+			t.Error("Expected error for missing managed label")
 		}
 	})
 
-	t.Run("missing ttl", func(t *testing.T) {
-		ns := baseNamespace
-		delete(ns.Annotations, "kelm.riftonix.io/ttl.removal")
+	t.Run("explicit empty env.name is rejected", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		ns.Labels["kelm.riftonix.io/env.name"] = ""
 		_, err := handleNamespace(ns)
 		if err == nil || err.Error() == "" {
-			t.Error("Expected error for missing ttl.removal")
+			t.Error("Expected error for explicitly empty env.name")
+		}
+	})
+
+	t.Run("explicit empty ttl.removal is rejected", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		ns.Annotations["kelm.riftonix.io/ttl.removal"] = ""
+		_, err := handleNamespace(ns)
+		if err == nil || err.Error() == "" {
+			t.Error("Expected error for explicitly empty ttl.removal")
+		}
+	})
+
+	t.Run("bad ttl.removal is rejected", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		ns.Annotations["kelm.riftonix.io/ttl.removal"] = "not-a-duration"
+		_, err := handleNamespace(ns)
+		if err == nil || err.Error() == "" {
+			t.Error("Expected error for malformed ttl.removal")
+		}
+	})
+
+	t.Run("explicit empty updateTimestamp is rejected", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = ""
+		_, err := handleNamespace(ns)
+		if err == nil || err.Error() == "" {
+			t.Error("Expected error for explicitly empty updateTimestamp")
 		}
 	})
 
 	t.Run("bad updateTimestamp", func(t *testing.T) {
-		ns := baseNamespace
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
 		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = "badtime"
 		_, err := handleNamespace(ns)
 		if err == nil || err.Error() == "" {
@@ -159,6 +243,18 @@ func makeNamespace(name, envName, ttl, updateTimestamp string, creation time.Tim
 			Annotations: map[string]string{
 				"kelm.riftonix.io/ttl.removal":     ttl,
 				"kelm.riftonix.io/updateTimestamp": updateTimestamp,
+			},
+			CreationTimestamp: meta.Time{Time: creation},
+		},
+	}
+}
+
+func makeStandaloneNamespace(name string, creation time.Time) *core.Namespace {
+	return &core.Namespace{
+		ObjectMeta: meta.ObjectMeta{
+			Name: name,
+			Labels: map[string]string{
+				"kelm.riftonix.io/managed": "true",
 			},
 			CreationTimestamp: meta.Time{Time: creation},
 		},
@@ -411,7 +507,7 @@ func TestCollectEnvsReportsBlockedReasons(t *testing.T) {
 		if got, ok := res.InvalidNamespaces["bad-ttl-ns"]; !ok || got != wantBadTTL {
 			t.Errorf("InvalidNamespaces[bad-ttl-ns] = %+v (ok=%v), want %+v", got, ok, wantBadTTL)
 		}
-		wantMissingEnv := metrics.InvalidNamespaceSnapshot{EnvName: "missing-env-ns", Namespace: "missing-env-ns"}
+		wantMissingEnv := metrics.InvalidNamespaceSnapshot{EnvName: "missing-env-ns:standalone", Namespace: "missing-env-ns"}
 		if got, ok := res.InvalidNamespaces["missing-env-ns"]; !ok || got != wantMissingEnv {
 			t.Errorf("InvalidNamespaces[missing-env-ns] = %+v (ok=%v), want %+v", got, ok, wantMissingEnv)
 		}
@@ -443,6 +539,92 @@ func TestCollectEnvsReportsBlockedReasons(t *testing.T) {
 		gotNoTargets := res.BlockedEnvs["no-targets-env"]
 		if gotNoTargets.Reason != metrics.BlockedReasonNoTargets || !slices.Equal(gotNoTargets.Namespaces, []string{kelmNamespace}) {
 			t.Errorf("no-targets-env = %+v, want reason=%q namespaces=[kelm]", gotNoTargets, metrics.BlockedReasonNoTargets)
+		}
+	})
+}
+
+func TestCollectEnvsStandaloneIsolationAndDefaults(t *testing.T) {
+	resetRuntimeConfigEnv(t)
+	resetHooksConfigEnv(t)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	standaloneCreated := now.Add(-2 * time.Hour)
+	groupedUpdated := now.Add(-10 * time.Minute)
+
+	standaloneNS := makeStandaloneNamespace("app1", standaloneCreated)
+	groupedNS := makeNamespace("app2", "app1", "2h", groupedUpdated.Format(time.RFC3339), now.Add(-time.Hour), "true")
+	badStandaloneNS := makeStandaloneNamespace("bad-standalone", standaloneCreated)
+	badStandaloneNS.Annotations = map[string]string{"kelm.riftonix.io/ttl.removal": "not-a-duration"}
+
+	client := fake.NewSimpleClientset(standaloneNS, groupedNS, badStandaloneNS)
+
+	res, err := collectEnvs(client, labels.Set{"kelm.riftonix.io/managed": "true"})
+	if err != nil {
+		t.Fatalf("collectEnvs returned error: %v", err)
+	}
+	if len(res.Envs) != 2 {
+		t.Fatalf("expected 2 independent envs (app1:standalone and app1), got %d: %+v", len(res.Envs), res.Envs)
+	}
+
+	standaloneEnv, ok := res.Envs["app1:standalone"]
+	if !ok {
+		t.Fatalf("expected app1:standalone env, got %+v", res.Envs)
+	}
+	if !slices.Equal(standaloneEnv.Namespaces, []string{"app1"}) {
+		t.Errorf("standalone namespaces = %v, want [app1]", standaloneEnv.Namespaces)
+	}
+	if standaloneEnv.Ttl != 24*time.Hour {
+		t.Errorf("standalone Ttl = %v, want 24h", standaloneEnv.Ttl)
+	}
+	wantExpiresAt := standaloneCreated.Add(24 * time.Hour)
+	if !standaloneEnv.ExpiresAt.Equal(wantExpiresAt) {
+		t.Errorf("standalone ExpiresAt = %v, want %v", standaloneEnv.ExpiresAt, wantExpiresAt)
+	}
+
+	groupedEnv, ok := res.Envs["app1"]
+	if !ok {
+		t.Fatalf("expected grouped env app1, got %+v", res.Envs)
+	}
+	if !slices.Equal(groupedEnv.Namespaces, []string{"app2"}) {
+		t.Errorf("grouped namespaces = %v, want [app2]", groupedEnv.Namespaces)
+	}
+
+	wantInvalid := metrics.InvalidNamespaceSnapshot{EnvName: "bad-standalone:standalone", Namespace: "bad-standalone"}
+	if got, ok := res.InvalidNamespaces["bad-standalone"]; !ok || got != wantInvalid {
+		t.Errorf("InvalidNamespaces[bad-standalone] = %+v (ok=%v), want %+v", got, ok, wantInvalid)
+	}
+}
+
+func TestCollectStandaloneEnv(t *testing.T) {
+	resetRuntimeConfigEnv(t)
+	resetHooksConfigEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	t.Run("active standalone namespace", func(t *testing.T) {
+		ns := makeStandaloneNamespace("demo", now.Add(-30*time.Minute))
+		ns.Annotations = map[string]string{"kelm.riftonix.io/ttl.removal": "1h"}
+		client := fake.NewSimpleClientset(ns)
+
+		res, err := collectStandaloneEnv(client, "demo")
+		if err != nil {
+			t.Fatalf("collectStandaloneEnv returned error: %v", err)
+		}
+		env, ok := res.Envs["demo:standalone"]
+		if !ok {
+			t.Fatalf("expected demo:standalone, got %+v", res.Envs)
+		}
+		if env.Ttl != time.Hour || !env.ExpiresAt.Equal(now.Add(30*time.Minute)) {
+			t.Errorf("unexpected standalone env: %+v", env)
+		}
+	})
+
+	t.Run("not found returns empty result", func(t *testing.T) {
+		res, err := collectStandaloneEnv(fake.NewSimpleClientset(), "missing")
+		if err != nil {
+			t.Fatalf("collectStandaloneEnv returned error: %v", err)
+		}
+		if len(res.Envs) != 0 || len(res.BlockedEnvs) != 0 || len(res.InvalidNamespaces) != 0 {
+			t.Errorf("expected empty result, got %+v", res)
 		}
 	})
 }

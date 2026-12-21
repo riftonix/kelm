@@ -22,7 +22,7 @@ const (
 
 func newHookJob(step HookStep, config hooksConfig) *batch.Job {
 	backoffLimit := config.Retries
-	activeDeadlineSeconds := config.ActiveDeadlineSeconds
+	activeDeadlineSeconds := int64(config.ActiveDeadline / time.Second)
 	ttlSecondsAfterFinished := hookJobTTLSecondsAfterFinished
 	return &batch.Job{
 		ObjectMeta: meta.ObjectMeta{
@@ -60,7 +60,7 @@ func runHookPhaseWithMetrics(client kubernetes.Interface, envName, phase string,
 		job := newHookJob(step, config)
 		ctx, cancel := context.WithTimeout(
 			context.Background(),
-			time.Duration(config.ActiveDeadlineSeconds)*time.Second,
+			config.ActiveDeadline,
 		)
 		start := time.Now()
 		result, err := k8s.RunJob(ctx, client, job, hookJobPollingPeriod)

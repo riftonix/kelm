@@ -140,7 +140,10 @@ func TestResyncCountdownsRecordsMetrics(t *testing.T) {
 }
 
 func TestHandleNamespaceEventUpdatesSnapshotAndBlockedState(t *testing.T) {
+	resetRuntimeConfigEnv(t)
 	resetHooksConfigEnv(t)
+	resetTrackedNamespaceEnvs()
+	t.Cleanup(resetTrackedNamespaceEnvs)
 	now := time.Now().UTC().Truncate(time.Second)
 	validUpdate := now.Add(-10 * time.Minute).Format(time.RFC3339)
 
@@ -167,13 +170,13 @@ func TestHandleNamespaceEventUpdatesSnapshotAndBlockedState(t *testing.T) {
 		"reason":    metrics.BlockedReasonInvalidAnnotations,
 	}, 1)
 
-	// 2b. Invalid managed namespace without env.name falls back to namespace name.
+	// 2b. Invalid managed namespace with empty env.name falls back to <namespace>:standalone.
 	noEnvLabelNS := makeNamespace("orphan-ns", "", "1h", validUpdate, now.Add(-time.Hour), "true")
 	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Added, Object: noEnvLabelNS}, m)
 	families = gatherMetricsMap(t, m)
 	assertAppGauge(t, families, "kelm_blocked_environments", map[string]string{"reason": metrics.BlockedReasonInvalidAnnotations}, 2)
 	assertAppGauge(t, families, "kelm_blocked_environment_info", map[string]string{
-		"env":       "orphan-ns",
+		"env":       "orphan-ns:standalone",
 		"namespace": "orphan-ns",
 		"reason":    metrics.BlockedReasonInvalidAnnotations,
 	}, 1)
@@ -223,7 +226,95 @@ func TestHandleNamespaceEventUpdatesSnapshotAndBlockedState(t *testing.T) {
 	}
 }
 
+func TestHandleNamespaceEventStandaloneAndLiveTransitions(t *testing.T) {
+	resetRuntimeConfigEnv(t)
+	resetHooksConfigEnv(t)
+	resetTrackedNamespaceEnvs()
+	t.Cleanup(resetTrackedNamespaceEnvs)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	demoNS := makeStandaloneNamespace("demo", now.Add(-10*time.Minute))
+	dbNS := makeNamespace("preview-db", "preview", "2h", now.Add(-15*time.Minute).Format(time.RFC3339), now.Add(-time.Hour), "true")
+	client := fake.NewSimpleClientset(demoNS, dbNS)
+	m := metrics.New(metrics.Options{Version: "0.3.1", HooksEnabled: false, PerEnvEnabled: true})
+	var countdowns []CountdownCancel
+	t.Cleanup(func() { cancelAllCountdowns(&countdowns) })
+
+	// 1. Standalone namespace added via watch -> scheduled as demo:standalone with default 24h TTL.
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Added, Object: demoNS}, m)
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Added, Object: dbNS}, m)
+
+	families := gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_managed_environments", nil, 2)
+	assertAppGauge(t, families, "kelm_environment_namespaces", map[string]string{"env": "demo:standalone"}, 1)
+	assertAppGauge(t, families, "kelm_environment_ttl_seconds", map[string]string{"env": "demo:standalone"}, (24 * time.Hour).Seconds())
+	assertAppGauge(t, families, "kelm_environment_namespace_info", map[string]string{"env": "demo:standalone", "namespace": "demo"}, 1)
+	assertAppGauge(t, families, "kelm_environment_namespaces", map[string]string{"env": "preview"}, 1)
+
+	// 2. Standalone -> grouped transition: adding env.name="preview" immediately removes demo:standalone and updates preview.
+	groupedDemo := demoNS.DeepCopy()
+	groupedDemo.Labels["kelm.riftonix.io/env.name"] = "preview"
+	if _, err := client.CoreV1().Namespaces().Update(context.Background(), groupedDemo, meta.UpdateOptions{}); err != nil {
+		t.Fatalf("failed to update demo ns: %v", err)
+	}
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Modified, Object: groupedDemo}, m)
+
+	families = gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_managed_environments", nil, 1)
+	assertAppGauge(t, families, "kelm_environment_namespaces", map[string]string{"env": "preview"}, 2)
+	if metricWithLabels(families["kelm_environment_namespaces"], map[string]string{"env": "demo:standalone"}) != nil {
+		t.Fatalf("expected demo:standalone to be removed after moving into preview group")
+	}
+
+	// 3. Grouped -> standalone transition: removing env.name immediately shrinks preview to 1 and restores demo:standalone.
+	standaloneAgain := groupedDemo.DeepCopy()
+	delete(standaloneAgain.Labels, "kelm.riftonix.io/env.name")
+	if _, err := client.CoreV1().Namespaces().Update(context.Background(), standaloneAgain, meta.UpdateOptions{}); err != nil {
+		t.Fatalf("failed to update demo ns back to standalone: %v", err)
+	}
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Modified, Object: standaloneAgain}, m)
+
+	families = gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_managed_environments", nil, 2)
+	assertAppGauge(t, families, "kelm_environment_namespaces", map[string]string{"env": "preview"}, 1)
+	assertAppGauge(t, families, "kelm_environment_namespaces", map[string]string{"env": "demo:standalone"}, 1)
+
+	// 4. Removing managed=true delivers watch.Deleted with unmanaged object -> immediately removes demo:standalone.
+	unmanagedDemo := standaloneAgain.DeepCopy()
+	delete(unmanagedDemo.Labels, "kelm.riftonix.io/managed")
+	if _, err := client.CoreV1().Namespaces().Update(context.Background(), unmanagedDemo, meta.UpdateOptions{}); err != nil {
+		t.Fatalf("failed to unmanage demo ns: %v", err)
+	}
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Deleted, Object: unmanagedDemo}, m)
+
+	families = gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_managed_environments", nil, 1)
+	if metricWithLabels(families["kelm_environment_namespaces"], map[string]string{"env": "demo:standalone"}) != nil {
+		t.Fatalf("expected demo:standalone to be removed when managed label was removed")
+	}
+
+	// 5. Standalone namespace deleted from cluster -> immediately removed from metrics and countdowns.
+	standalone2 := makeStandaloneNamespace("demo2", now.Add(-5*time.Minute))
+	if _, err := client.CoreV1().Namespaces().Create(context.Background(), standalone2, meta.CreateOptions{}); err != nil {
+		t.Fatalf("failed to create demo2 ns: %v", err)
+	}
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Added, Object: standalone2}, m)
+	assertAppGauge(t, gatherMetricsMap(t, m), "kelm_environment_namespaces", map[string]string{"env": "demo2:standalone"}, 1)
+
+	if err := client.CoreV1().Namespaces().Delete(context.Background(), standalone2.Name, meta.DeleteOptions{}); err != nil {
+		t.Fatalf("failed to delete demo2 ns: %v", err)
+	}
+	handleNamespaceEventWithMetrics(client, &countdowns, watch.Event{Type: watch.Deleted, Object: standalone2}, m)
+
+	families = gatherMetricsMap(t, m)
+	assertAppGauge(t, families, "kelm_managed_environments", nil, 1)
+	if metricWithLabels(families["kelm_environment_namespaces"], map[string]string{"env": "demo2:standalone"}) != nil {
+		t.Fatalf("expected demo2:standalone to be removed after namespace deletion")
+	}
+}
+
 func TestRunControllerLifecycleAndGracefulShutdown(t *testing.T) {
+	resetRuntimeConfigEnv(t)
 	resetHooksConfigEnv(t)
 	t.Setenv("WATCH_RETRY_DELAY", "10ms")
 	t.Setenv("RESYNC_INTERVAL", "1h")
@@ -384,6 +475,7 @@ func TestRunControllerLifecycleAndGracefulShutdown(t *testing.T) {
 }
 
 func TestRunControllerMetricsDisabledKeepsHealthProbesActive(t *testing.T) {
+	resetRuntimeConfigEnv(t)
 	resetHooksConfigEnv(t)
 	client := fake.NewSimpleClientset()
 	fakeWatch := watch.NewFake()
@@ -442,5 +534,37 @@ func TestRunControllerMetricsDisabledKeepsHealthProbesActive(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for shutdown")
+	}
+}
+
+func TestRunControllerRejectsInvalidStartupConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "invalid DEFAULT_REMOVAL_TTL", key: "DEFAULT_REMOVAL_TTL", value: "24"},
+		{name: "invalid DELETION_RETRY_DELAY", key: "DELETION_RETRY_DELAY", value: "0s"},
+		{name: "invalid WATCH_RETRY_DELAY", key: "WATCH_RETRY_DELAY", value: "-1s"},
+		{name: "invalid RESYNC_INTERVAL", key: "RESYNC_INTERVAL", value: "bad"},
+		{name: "invalid IGNORED_NAMESPACES", key: "IGNORED_NAMESPACES", value: ", ,"},
+		{name: "non-boolean HOOKS_ENABLED", key: "HOOKS_ENABLED", value: "yes"},
+		{name: "sub-second HOOKS_ACTIVE_DEADLINE", key: "HOOKS_ACTIVE_DEADLINE", value: "500ms"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRuntimeConfigEnv(t)
+			resetHooksConfigEnv(t)
+			t.Setenv(tc.key, tc.value)
+
+			err := runController(context.Background(), fake.NewSimpleClientset(), observabilityConfig{
+				HealthAddr:     "127.0.0.1:0",
+				MetricsEnabled: false,
+			}, func(string, string, *HealthServer, *metrics.Metrics) {
+				t.Fatal("controller should fail fast before starting HTTP servers")
+			})
+			if err == nil {
+				t.Fatalf("expected startup error for %s=%q, got nil", tc.key, tc.value)
+			}
+		})
 	}
 }

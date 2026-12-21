@@ -56,11 +56,12 @@ deployments:
             kube-node-lease,
             kube-public,
             cert-manager
+          DEFAULT_REMOVAL_TTL: "24h"
           HOOKS_ENABLED: "false"
           HOOKS_SERVICE_ACCOUNT_NAME: ""
           HOOKS_RETRIES: "3"
-          HOOKS_ACTIVE_DEADLINE_SECONDS: "1800"
-          RETRY_DELAY: "1h"
+          HOOKS_ACTIVE_DEADLINE: "1800s"
+          DELETION_RETRY_DELAY: "1h"
           WATCH_RETRY_DELAY: "10s"
           RESYNC_INTERVAL: "5m"
           HEALTH_ADDR: ":8081"

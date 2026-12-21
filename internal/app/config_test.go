@@ -1,13 +1,113 @@
 package kelm
 
-import "testing"
+import (
+	"slices"
+	"testing"
+	"time"
+)
+
+func resetRuntimeConfigEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("DEFAULT_REMOVAL_TTL", "")
+	t.Setenv("DELETION_RETRY_DELAY", "")
+	t.Setenv("WATCH_RETRY_DELAY", "")
+	t.Setenv("RESYNC_INTERVAL", "")
+	t.Setenv("IGNORED_NAMESPACES", "")
+	t.Cleanup(func() {
+		setIgnoredNamespaces(defaultIgnoredNamespaces)
+	})
+}
+
+func TestGetRuntimeConfig(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		cfg, err := getRuntimeConfig()
+		if err != nil {
+			t.Fatalf("Expected no error, got %v", err)
+		}
+		if cfg.DefaultRemovalTTL != 24*time.Hour || cfg.DefaultRemovalTTLValue != "24h" {
+			t.Errorf("DefaultRemovalTTL = (%v, %q), want (24h, \"24h\")", cfg.DefaultRemovalTTL, cfg.DefaultRemovalTTLValue)
+		}
+		if cfg.DeletionRetryDelay != time.Hour {
+			t.Errorf("DeletionRetryDelay = %v, want 1h", cfg.DeletionRetryDelay)
+		}
+		if cfg.WatchRetryDelay != 10*time.Second {
+			t.Errorf("WatchRetryDelay = %v, want 10s", cfg.WatchRetryDelay)
+		}
+		if cfg.ResyncInterval != 5*time.Minute {
+			t.Errorf("ResyncInterval = %v, want 5m", cfg.ResyncInterval)
+		}
+		wantIgnored := []string{"default", "kube-system", "kube-node-lease", "kube-public"}
+		if !slices.Equal(cfg.IgnoredNamespaces, wantIgnored) {
+			t.Errorf("IgnoredNamespaces = %v, want %v", cfg.IgnoredNamespaces, wantIgnored)
+		}
+	})
+
+	t.Run("valid overrides", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		t.Setenv("DEFAULT_REMOVAL_TTL", "12h")
+		t.Setenv("DELETION_RETRY_DELAY", "30m")
+		t.Setenv("WATCH_RETRY_DELAY", "5s")
+		t.Setenv("RESYNC_INTERVAL", "2m")
+		t.Setenv("IGNORED_NAMESPACES", "default, kube-system, monitoring ")
+		cfg, err := getRuntimeConfig()
+		if err != nil {
+			t.Fatalf("Expected no error, got %v", err)
+		}
+		if cfg.DefaultRemovalTTL != 12*time.Hour || cfg.DefaultRemovalTTLValue != "12h" {
+			t.Errorf("DefaultRemovalTTL = (%v, %q), want (12h, \"12h\")", cfg.DefaultRemovalTTL, cfg.DefaultRemovalTTLValue)
+		}
+		if cfg.DeletionRetryDelay != 30*time.Minute {
+			t.Errorf("DeletionRetryDelay = %v, want 30m", cfg.DeletionRetryDelay)
+		}
+		if cfg.WatchRetryDelay != 5*time.Second {
+			t.Errorf("WatchRetryDelay = %v, want 5s", cfg.WatchRetryDelay)
+		}
+		if cfg.ResyncInterval != 2*time.Minute {
+			t.Errorf("ResyncInterval = %v, want 2m", cfg.ResyncInterval)
+		}
+		wantIgnored := []string{"default", "kube-system", "monitoring"}
+		if !slices.Equal(cfg.IgnoredNamespaces, wantIgnored) {
+			t.Errorf("IgnoredNamespaces = %v, want %v", cfg.IgnoredNamespaces, wantIgnored)
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "invalid DEFAULT_REMOVAL_TTL", key: "DEFAULT_REMOVAL_TTL", value: "24"},
+		{name: "zero DEFAULT_REMOVAL_TTL", key: "DEFAULT_REMOVAL_TTL", value: "0s"},
+		{name: "negative DEFAULT_REMOVAL_TTL", key: "DEFAULT_REMOVAL_TTL", value: "-1h"},
+		{name: "invalid DELETION_RETRY_DELAY", key: "DELETION_RETRY_DELAY", value: "not-a-duration"},
+		{name: "zero DELETION_RETRY_DELAY", key: "DELETION_RETRY_DELAY", value: "0s"},
+		{name: "negative DELETION_RETRY_DELAY", key: "DELETION_RETRY_DELAY", value: "-5s"},
+		{name: "invalid WATCH_RETRY_DELAY", key: "WATCH_RETRY_DELAY", value: "bad"},
+		{name: "zero WATCH_RETRY_DELAY", key: "WATCH_RETRY_DELAY", value: "0s"},
+		{name: "negative WATCH_RETRY_DELAY", key: "WATCH_RETRY_DELAY", value: "-1s"},
+		{name: "invalid RESYNC_INTERVAL", key: "RESYNC_INTERVAL", value: "bad"},
+		{name: "zero RESYNC_INTERVAL", key: "RESYNC_INTERVAL", value: "0s"},
+		{name: "negative RESYNC_INTERVAL", key: "RESYNC_INTERVAL", value: "-5m"},
+		{name: "commas only IGNORED_NAMESPACES", key: "IGNORED_NAMESPACES", value: ", ,"},
+		{name: "spaces only IGNORED_NAMESPACES", key: "IGNORED_NAMESPACES", value: "   "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetRuntimeConfigEnv(t)
+			t.Setenv(tc.key, tc.value)
+			if _, err := getRuntimeConfig(); err == nil {
+				t.Fatalf("Expected error for %s=%q, got nil", tc.key, tc.value)
+			}
+		})
+	}
+}
 
 func resetHooksConfigEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOOKS_ENABLED", "")
 	t.Setenv("HOOKS_SERVICE_ACCOUNT_NAME", "")
 	t.Setenv("HOOKS_RETRIES", "")
-	t.Setenv("HOOKS_ACTIVE_DEADLINE_SECONDS", "")
+	t.Setenv("HOOKS_ACTIVE_DEADLINE", "")
 }
 
 func TestGetHooksConfig(t *testing.T) {
@@ -20,8 +120,8 @@ func TestGetHooksConfig(t *testing.T) {
 		if config.Enabled {
 			t.Error("Expected hooks to be disabled")
 		}
-		if config.ActiveDeadlineSeconds != defaultHookActiveDeadlineSeconds {
-			t.Errorf("Expected default deadline %d, got %d", defaultHookActiveDeadlineSeconds, config.ActiveDeadlineSeconds)
+		if config.ActiveDeadline != defaultHookActiveDeadline {
+			t.Errorf("Expected default deadline %v, got %v", defaultHookActiveDeadline, config.ActiveDeadline)
 		}
 	})
 
@@ -39,8 +139,8 @@ func TestGetHooksConfig(t *testing.T) {
 		if config.Retries != 3 {
 			t.Errorf("Expected 3 retries, got %d", config.Retries)
 		}
-		if config.ActiveDeadlineSeconds != 1800 {
-			t.Errorf("Expected Job deadline 1800, got %d", config.ActiveDeadlineSeconds)
+		if config.ActiveDeadline != 1800*time.Second {
+			t.Errorf("Expected Job deadline 1800s, got %v", config.ActiveDeadline)
 		}
 	})
 
@@ -49,7 +149,7 @@ func TestGetHooksConfig(t *testing.T) {
 		t.Setenv("HOOKS_ENABLED", "true")
 		t.Setenv("HOOKS_SERVICE_ACCOUNT_NAME", "hook-runner")
 		t.Setenv("HOOKS_RETRIES", "5")
-		t.Setenv("HOOKS_ACTIVE_DEADLINE_SECONDS", "2400")
+		t.Setenv("HOOKS_ACTIVE_DEADLINE", "40m")
 		config, err := getHooksConfig()
 		if err != nil {
 			t.Fatalf("Expected no error, got %v", err)
@@ -57,10 +157,20 @@ func TestGetHooksConfig(t *testing.T) {
 		if config.Retries != 5 {
 			t.Errorf("Expected 5 retries, got %d", config.Retries)
 		}
-		if config.ActiveDeadlineSeconds != 2400 {
-			t.Errorf("Expected Job deadline 2400, got %d", config.ActiveDeadlineSeconds)
+		if config.ActiveDeadline != 2400*time.Second {
+			t.Errorf("Expected Job deadline 2400s, got %v", config.ActiveDeadline)
 		}
 	})
+
+	for _, value := range []string{"yes", "1", "TRUE", "False"} {
+		t.Run("non-boolean HOOKS_ENABLED "+value, func(t *testing.T) {
+			resetHooksConfigEnv(t)
+			t.Setenv("HOOKS_ENABLED", value)
+			if _, err := getHooksConfig(); err == nil {
+				t.Fatalf("Expected error for HOOKS_ENABLED=%q, got nil", value)
+			}
+		})
+	}
 
 	t.Run("enabled requires runner identity", func(t *testing.T) {
 		resetHooksConfigEnv(t)
@@ -78,14 +188,14 @@ func TestGetHooksConfig(t *testing.T) {
 		}
 	})
 
-	for _, value := range []string{"0", "-1"} {
-		t.Run("nonpositive deadline "+value, func(t *testing.T) {
+	for _, value := range []string{"1800", "0s", "-5s", "500ms", "1500ms", "bad"} {
+		t.Run("invalid deadline "+value, func(t *testing.T) {
 			resetHooksConfigEnv(t)
 			t.Setenv("HOOKS_ENABLED", "true")
 			t.Setenv("HOOKS_SERVICE_ACCOUNT_NAME", "hook-runner")
-			t.Setenv("HOOKS_ACTIVE_DEADLINE_SECONDS", value)
+			t.Setenv("HOOKS_ACTIVE_DEADLINE", value)
 			if _, err := getHooksConfig(); err == nil {
-				t.Fatal("Expected a nonpositive deadline to be rejected")
+				t.Fatalf("Expected invalid deadline %q to be rejected", value)
 			}
 		})
 	}
