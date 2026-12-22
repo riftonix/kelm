@@ -15,7 +15,7 @@ env:
   # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/helm-ci/v(?<version>.*)$
   HELM_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/helm-ci@scenarios/helm-ci/v1.6.0
   # renovate: datasource=docker depName=registry.nixys.io/nuc/nxs-universal-chart versioning=semver
-  BASE_CHART_VERSION: 3.2.5
+  BASE_CHART_VERSION: 3.2.6
   BASE_CHART_URL: registry.nixys.io/nuc/nxs-universal-chart
 
 jobs:
