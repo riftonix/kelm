@@ -13,15 +13,16 @@ This tutorial deploys Kelm with Helm and configures one managed namespace.
 Install the latest stable chart and wait for the controller:
 
 ```sh
-helm install kelm oci://ghcr.io/riftonix/charts/kelm \
+helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm \
   --namespace kelm --create-namespace --wait
 ```
 
 ## Create a Managed Namespace
 
-Only `kelm.riftonix.io/managed: "true"` is required (which defaults to `DEFAULT_REMOVAL_TTL`, `24h`, counted from namespace creation time as `<namespace>:standalone`). Save this as `namespace.yaml` to also set an explicit environment name, a 30-minute TTL, and an update timestamp. Use a new, disposable namespace: Kelm will delete it and its contents after 30 minutes.
+Only `kelm.riftonix.io/managed: "true"` is required (which defaults to `DEFAULT_REMOVAL_TTL`, `24h`, counted from namespace creation time as `<namespace>:standalone`). Run this command to create a disposable namespace with an explicit environment name, a 30-minute TTL, and the current UTC timestamp in `kelm.riftonix.io/ttl.refreshed-at`: Kelm will delete it and its contents after 30 minutes.
 
-```yaml
+```sh
+cat <<EOF | kubectl create -f -
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -31,13 +32,9 @@ metadata:
     kelm.riftonix.io/env.name: "app1-test"
   annotations:
     kelm.riftonix.io/ttl.removal: "30m"
-    kelm.riftonix.io/updateTimestamp: "2026-05-13T10:00:00Z"
-```
-
-Create it:
-
-```sh
-kubectl create -f namespace.yaml
+    # Example fixed RFC 3339 value: "2026-05-13T10:00:00Z"
+    kelm.riftonix.io/ttl.refreshed-at: "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+EOF
 ```
 
 ## Verify the Operator
@@ -50,11 +47,11 @@ kubectl logs --namespace kelm deployment/kelm-controller
 
 ## Extend the Lifetime
 
-Before the timer expires, set `updateTimestamp` to the current UTC time:
+Before the timer expires, set `kelm.riftonix.io/ttl.refreshed-at` to the current UTC time:
 
 ```sh
 kubectl annotate namespace app1-test \
-  kelm.riftonix.io/updateTimestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  kelm.riftonix.io/ttl.refreshed-at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --overwrite
 ```
 

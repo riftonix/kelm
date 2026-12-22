@@ -16,7 +16,7 @@
 Install the latest release, create a demo namespace with a 15-second TTL, and wait for Kelm to delete it:
 
 ```sh
-helm install kelm oci://ghcr.io/riftonix/charts/kelm -n kelm --create-namespace --wait
+helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm -n kelm --create-namespace --wait
 kubectl create namespace kelm-demo
 kubectl label namespace kelm-demo kelm.riftonix.io/managed=true
 kubectl annotate namespace kelm-demo kelm.riftonix.io/ttl.removal=15s
@@ -29,7 +29,7 @@ For a complete walkthrough covering grouping, extending TTL, and verifying contr
 
 Only `kelm.riftonix.io/managed: "true"` is required. Without additional metadata, Kelm tracks the namespace as a standalone environment (`<namespace>:standalone`) using `DEFAULT_REMOVAL_TTL` (default `24h`) counted from its creation time.
 
-Set optional [labels and annotations](docs/reference/labels-and-annotations.md) to customize `kelm.riftonix.io/ttl.removal`, group multiple namespaces under the same `kelm.riftonix.io/env.name`, or [extend the whole environment](docs/how-to/configure-managed-namespaces.md#extend-an-environment) with `kelm.riftonix.io/updateTimestamp`.
+Set optional [labels and annotations](docs/reference/labels-and-annotations.md) to customize `kelm.riftonix.io/ttl.removal`, group multiple namespaces under the same `kelm.riftonix.io/env.name`, or [extend the whole environment](docs/how-to/configure-managed-namespaces.md#extend-an-environment) with `kelm.riftonix.io/ttl.refreshed-at`.
 
 ## How It Works
 
