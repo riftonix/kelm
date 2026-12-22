@@ -46,8 +46,8 @@ Use the [Dagger](https://docs.dagger.io/) module from the [CI workflow](../../.g
 
 ```sh
 GO_CI_SCENARIO=$(awk '$1 == "GO_CI_SCENARIO:" {print $2}' .github/workflows/ci.yaml)
-dagger -m "$GO_CI_SCENARIO" call --source=. verify-app --package=./cmd/kelm
-dagger -m "$GO_CI_SCENARIO" call --source=. build-image --package=./cmd/kelm entrypoint
+dagger api call -m "$GO_CI_SCENARIO" --source=. verify-app --package=./cmd/kelm
+dagger api call -m "$GO_CI_SCENARIO" --source=. build-image --package=./cmd/kelm entrypoint
 ```
 
 For local chart changes, follow the [Helm overlay verification instructions](deploy-with-helm.md#install-with-defaults).
