@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # renovate: datasource=github-releases depName=dagger/dagger versioning=semver extractVersion=^v(?<version>[0-9]+\.[0-9]+\.[0-9]+)$
+  # renovate: datasource=github-releases depName=dagger/dagger versioning=semver extractVersion=^v?(?<version>[0-9]+\.[0-9]+\.[0-9]+)$
   DAGGER_VERSION: 1.0.0
   # renovate: datasource=github-tags depName=riftonix/daggerverse versioning=semver extractVersion=^scenarios/go-ci/v(?<version>.*)$
   GO_CI_SCENARIO: github.com/riftonix/daggerverse/scenarios/go-ci@scenarios/go-ci/v0.5.0
