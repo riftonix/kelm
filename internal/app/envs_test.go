@@ -1,14 +1,17 @@
 package kelm
 
 import (
+	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"kelm/internal/metrics"
 	"kelm/internal/timer"
 
+	"github.com/sirupsen/logrus"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -18,7 +21,22 @@ import (
 )
 
 func TestHandleNamespace(t *testing.T) {
-	validTime := time.Now().UTC().Format(time.RFC3339)
+	validTimeParsed := time.Now().UTC().Truncate(time.Second)
+	validTime := validTimeParsed.Format(time.RFC3339)
+
+	captureWarnLogs := func(t *testing.T) *bytes.Buffer {
+		t.Helper()
+		var buf bytes.Buffer
+		origOut := logrus.StandardLogger().Out
+		origLevel := logrus.GetLevel()
+		logrus.SetOutput(&buf)
+		logrus.SetLevel(logrus.WarnLevel)
+		t.Cleanup(func() {
+			logrus.SetOutput(origOut)
+			logrus.SetLevel(origLevel)
+		})
+		return &buf
+	}
 
 	newBaseNamespace := func() core.Namespace {
 		return core.Namespace{
@@ -29,8 +47,8 @@ func TestHandleNamespace(t *testing.T) {
 					"kelm.riftonix.io/env.name": "env1",
 				},
 				Annotations: map[string]string{
-					"kelm.riftonix.io/ttl.removal":     "1h",
-					"kelm.riftonix.io/updateTimestamp": validTime,
+					"kelm.riftonix.io/ttl.removal":      "1h",
+					"kelm.riftonix.io/ttl.refreshed-at": validTime,
 				},
 				CreationTimestamp: meta.Time{Time: time.Now().Add(-2 * time.Hour)},
 			},
@@ -39,12 +57,19 @@ func TestHandleNamespace(t *testing.T) {
 
 	t.Run("valid namespace", func(t *testing.T) {
 		resetRuntimeConfigEnv(t)
+		logs := captureWarnLogs(t)
 		namespace, err := handleNamespace(newBaseNamespace())
 		if err != nil {
 			t.Fatalf("Expected no error, got %v", err)
 		}
 		if namespace.Name != "test-ns" || namespace.EnvName != "env1" || namespace.Ttl != "1h" {
 			t.Errorf("Unexpected RawEnvPart: %+v", namespace)
+		}
+		if !namespace.UpdateTimestamp.Equal(validTimeParsed) {
+			t.Errorf("UpdateTimestamp = %v, want %v", namespace.UpdateTimestamp, validTimeParsed)
+		}
+		if logs.Len() != 0 {
+			t.Errorf("Expected no deprecation warning for ttl.refreshed-at, got %q", logs.String())
 		}
 	})
 
@@ -145,9 +170,48 @@ func TestHandleNamespace(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit empty updateTimestamp is rejected", func(t *testing.T) {
+	t.Run("explicit empty ttl.refreshed-at is rejected", func(t *testing.T) {
 		resetRuntimeConfigEnv(t)
 		ns := newBaseNamespace()
+		ns.Annotations["kelm.riftonix.io/ttl.refreshed-at"] = ""
+		_, err := handleNamespace(ns)
+		if err == nil || err.Error() == "" {
+			t.Error("Expected error for explicitly empty ttl.refreshed-at")
+		}
+	})
+
+	t.Run("bad ttl.refreshed-at", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		ns.Annotations["kelm.riftonix.io/ttl.refreshed-at"] = "badtime"
+		_, err := handleNamespace(ns)
+		if err == nil || err.Error() == "" {
+			t.Error("Expected error for bad ttl.refreshed-at")
+		}
+	})
+
+	t.Run("deprecated updateTimestamp is accepted with warning", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		logs := captureWarnLogs(t)
+		ns := newBaseNamespace()
+		delete(ns.Annotations, "kelm.riftonix.io/ttl.refreshed-at")
+		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = validTime
+		part, err := handleNamespace(ns)
+		if err != nil {
+			t.Fatalf("Expected no error for deprecated updateTimestamp, got %v", err)
+		}
+		if !part.UpdateTimestamp.Equal(validTimeParsed) {
+			t.Errorf("UpdateTimestamp = %v, want %v", part.UpdateTimestamp, validTimeParsed)
+		}
+		if !strings.Contains(logs.String(), "kelm.riftonix.io/updateTimestamp") || !strings.Contains(logs.String(), "kelm.riftonix.io/ttl.refreshed-at") {
+			t.Errorf("Expected deprecation warning referencing both annotations, got %q", logs.String())
+		}
+	})
+
+	t.Run("explicit empty deprecated updateTimestamp is rejected", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		delete(ns.Annotations, "kelm.riftonix.io/ttl.refreshed-at")
 		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = ""
 		_, err := handleNamespace(ns)
 		if err == nil || err.Error() == "" {
@@ -155,13 +219,56 @@ func TestHandleNamespace(t *testing.T) {
 		}
 	})
 
-	t.Run("bad updateTimestamp", func(t *testing.T) {
+	t.Run("bad deprecated updateTimestamp", func(t *testing.T) {
 		resetRuntimeConfigEnv(t)
 		ns := newBaseNamespace()
+		delete(ns.Annotations, "kelm.riftonix.io/ttl.refreshed-at")
 		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = "badtime"
 		_, err := handleNamespace(ns)
 		if err == nil || err.Error() == "" {
 			t.Error("Expected error for bad updateTimestamp")
+		}
+	})
+
+	t.Run("ttl.refreshed-at takes precedence over deprecated updateTimestamp", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		logs := captureWarnLogs(t)
+		earlier := validTimeParsed.Add(-30 * time.Minute)
+		later := validTimeParsed.Add(30 * time.Minute)
+		ns := newBaseNamespace()
+		ns.Annotations["kelm.riftonix.io/ttl.refreshed-at"] = earlier.Format(time.RFC3339)
+		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = later.Format(time.RFC3339)
+		part, err := handleNamespace(ns)
+		if err != nil {
+			t.Fatalf("Expected no error when both annotations are set, got %v", err)
+		}
+		if !part.UpdateTimestamp.Equal(earlier) {
+			t.Errorf("UpdateTimestamp = %v, want ttl.refreshed-at %v", part.UpdateTimestamp, earlier)
+		}
+		if !strings.Contains(logs.String(), "deprecated and ignored") {
+			t.Errorf("Expected warning that updateTimestamp is deprecated and ignored, got %q", logs.String())
+		}
+	})
+
+	t.Run("empty ttl.refreshed-at does not fall back to valid updateTimestamp", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		ns.Annotations["kelm.riftonix.io/ttl.refreshed-at"] = ""
+		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = validTime
+		_, err := handleNamespace(ns)
+		if err == nil || err.Error() == "" {
+			t.Error("Expected error for empty ttl.refreshed-at even when updateTimestamp is valid")
+		}
+	})
+
+	t.Run("malformed ttl.refreshed-at does not fall back to valid updateTimestamp", func(t *testing.T) {
+		resetRuntimeConfigEnv(t)
+		ns := newBaseNamespace()
+		ns.Annotations["kelm.riftonix.io/ttl.refreshed-at"] = "not-a-time"
+		ns.Annotations["kelm.riftonix.io/updateTimestamp"] = validTime
+		_, err := handleNamespace(ns)
+		if err == nil || err.Error() == "" {
+			t.Error("Expected error for malformed ttl.refreshed-at even when updateTimestamp is valid")
 		}
 	})
 }
@@ -241,8 +348,8 @@ func makeNamespace(name, envName, ttl, updateTimestamp string, creation time.Tim
 				"kelm.riftonix.io/env.name": envName,
 			},
 			Annotations: map[string]string{
-				"kelm.riftonix.io/ttl.removal":     ttl,
-				"kelm.riftonix.io/updateTimestamp": updateTimestamp,
+				"kelm.riftonix.io/ttl.removal":      ttl,
+				"kelm.riftonix.io/ttl.refreshed-at": updateTimestamp,
 			},
 			CreationTimestamp: meta.Time{Time: creation},
 		},
@@ -627,4 +734,42 @@ func TestCollectStandaloneEnv(t *testing.T) {
 			t.Errorf("expected empty result, got %+v", res)
 		}
 	})
+}
+
+func TestCollectEnvsMixedRefreshAnnotations(t *testing.T) {
+	resetRuntimeConfigEnv(t)
+	resetHooksConfigEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	created := now.Add(-3 * time.Hour)
+	refreshedEarlier := now.Add(-45 * time.Minute)
+	legacyLater := now.Add(-15 * time.Minute)
+
+	nsNew := makeNamespace("mixed-new", "mixed-env", "30m", refreshedEarlier.Format(time.RFC3339), created, "true")
+	nsLegacy := &core.Namespace{
+		ObjectMeta: meta.ObjectMeta{
+			Name: "mixed-legacy",
+			Labels: map[string]string{
+				"kelm.riftonix.io/managed":  "true",
+				"kelm.riftonix.io/env.name": "mixed-env",
+			},
+			Annotations: map[string]string{
+				"kelm.riftonix.io/ttl.removal":     "1h",
+				"kelm.riftonix.io/updateTimestamp": legacyLater.Format(time.RFC3339),
+			},
+			CreationTimestamp: meta.Time{Time: created},
+		},
+	}
+
+	res, err := collectEnvs(fake.NewSimpleClientset(nsNew, nsLegacy), labels.Set{"kelm.riftonix.io/managed": "true"})
+	if err != nil {
+		t.Fatalf("collectEnvs returned error: %v", err)
+	}
+	env, ok := res.Envs["mixed-env"]
+	if !ok {
+		t.Fatalf("expected mixed-env, got %+v", res.Envs)
+	}
+	wantExpiresAt := legacyLater.Add(time.Hour)
+	if !env.ExpiresAt.Equal(wantExpiresAt) {
+		t.Errorf("ExpiresAt = %v, want %v", env.ExpiresAt, wantExpiresAt)
+	}
 }

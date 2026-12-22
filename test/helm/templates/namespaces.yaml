@@ -6,7 +6,7 @@ metadata:
   labels:
 {{ toYaml .labels | indent 4 }}
   annotations:
-{{- $_ := set .annotations "kelm.riftonix.io/updateTimestamp" (dateInZone "2006-01-02T15:04:05Z" (now) "UTC") }}
+{{- $_ := set .annotations "kelm.riftonix.io/ttl.refreshed-at" (dateInZone "2006-01-02T15:04:05Z" (now) "UTC") }}
 {{ toYaml .annotations | indent 4 }}
 ---
 {{- end }}

@@ -115,8 +115,10 @@ var (
 )
 
 const (
-	kelmNamespace       = "kelm"
-	standaloneEnvSuffix = ":standalone"
+	kelmNamespace                       = "kelm"
+	standaloneEnvSuffix                 = ":standalone"
+	ttlRefreshedAtAnnotation            = "kelm.riftonix.io/ttl.refreshed-at"
+	deprecatedUpdateTimestampAnnotation = "kelm.riftonix.io/updateTimestamp"
 )
 
 func standaloneEnvName(namespace string) string {
@@ -179,15 +181,28 @@ func handleNamespace(ns core.Namespace) (RawEnvPart, error) {
 	}
 
 	var parsedUpdateTimestamp time.Time
-	if updateTimestamp, hasUpdateTimestamp := ns.Annotations["kelm.riftonix.io/updateTimestamp"]; hasUpdateTimestamp {
+	if refreshedAt, hasRefreshedAt := ns.Annotations[ttlRefreshedAtAnnotation]; hasRefreshedAt {
+		if refreshedAt == "" {
+			return rawEnvPart, fmt.Errorf("namespace %s has empty annotation %s", ns.Name, ttlRefreshedAtAnnotation)
+		}
+		var err error
+		parsedUpdateTimestamp, err = timer.ParseTime(refreshedAt)
+		if err != nil {
+			return rawEnvPart, fmt.Errorf("failed to parse namespace %s annotation %s '%s': %w", ns.Name, ttlRefreshedAtAnnotation, refreshedAt, err)
+		}
+		if _, hasLegacy := ns.Annotations[deprecatedUpdateTimestampAnnotation]; hasLegacy {
+			logrus.Warningf("Namespace %s annotation %s is deprecated and ignored because %s is set", ns.Name, deprecatedUpdateTimestampAnnotation, ttlRefreshedAtAnnotation)
+		}
+	} else if updateTimestamp, hasUpdateTimestamp := ns.Annotations[deprecatedUpdateTimestampAnnotation]; hasUpdateTimestamp {
 		if updateTimestamp == "" {
-			return rawEnvPart, fmt.Errorf("namespace %s has empty annotation kelm.riftonix.io/updateTimestamp", ns.Name)
+			return rawEnvPart, fmt.Errorf("namespace %s has empty annotation %s", ns.Name, deprecatedUpdateTimestampAnnotation)
 		}
 		var err error
 		parsedUpdateTimestamp, err = timer.ParseTime(updateTimestamp)
 		if err != nil {
-			return rawEnvPart, fmt.Errorf("failed to parse namespace %s annotation kelm.riftonix.io/updateTimestamp '%s': %w", ns.Name, updateTimestamp, err)
+			return rawEnvPart, fmt.Errorf("failed to parse namespace %s annotation %s '%s': %w", ns.Name, deprecatedUpdateTimestampAnnotation, updateTimestamp, err)
 		}
+		logrus.Warningf("Namespace %s annotation %s is deprecated; migrate to %s", ns.Name, deprecatedUpdateTimestampAnnotation, ttlRefreshedAtAnnotation)
 	}
 
 	rawEnvPart.Name = ns.Name

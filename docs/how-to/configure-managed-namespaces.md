@@ -1,6 +1,6 @@
 # Configure Managed Namespaces
 
-Set `kelm.riftonix.io/managed: "true"` on **each** namespace you want Kelm to manage. `kelm.riftonix.io/env.name`, `kelm.riftonix.io/ttl.removal`, and `kelm.riftonix.io/updateTimestamp` are optional when omitted, but explicitly empty (`""`) or malformed values are rejected.
+Set `kelm.riftonix.io/managed: "true"` on **each** namespace you want Kelm to manage. `kelm.riftonix.io/env.name`, `kelm.riftonix.io/ttl.removal`, and `kelm.riftonix.io/ttl.refreshed-at` are optional when omitted, but explicitly empty (`""`) or malformed values are rejected.
 
 ## Manage a Single Namespace
 
@@ -26,7 +26,7 @@ metadata:
     kelm.riftonix.io/managed: "true"
   annotations:
     kelm.riftonix.io/ttl.removal: "1h"
-    kelm.riftonix.io/updateTimestamp: "2026-05-13T10:00:00Z"
+    kelm.riftonix.io/ttl.refreshed-at: "2026-05-13T10:00:00Z"
 ```
 
 ## Group Multiple Namespaces
@@ -43,7 +43,7 @@ metadata:
     kelm.riftonix.io/env.name: "preview-app"
   annotations:
     kelm.riftonix.io/ttl.removal: "30m"
-    kelm.riftonix.io/updateTimestamp: "2026-05-13T10:00:00Z"
+    kelm.riftonix.io/ttl.refreshed-at: "2026-05-13T10:00:00Z"
 ---
 apiVersion: v1
 kind: Namespace
@@ -54,7 +54,7 @@ metadata:
     kelm.riftonix.io/env.name: "preview-app"
   annotations:
     kelm.riftonix.io/ttl.removal: "1h"
-    kelm.riftonix.io/updateTimestamp: "2026-05-13T09:45:00Z"
+    kelm.riftonix.io/ttl.refreshed-at: "2026-05-13T09:45:00Z"
 ```
 
 Both namespaces use the longer TTL (`1h`). See [how Kelm calculates expiry](../explanation/ttl-and-env-grouping.md).
@@ -65,7 +65,7 @@ Update one member before removal starts:
 
 ```sh
 kubectl annotate namespace preview-app-api \
-  kelm.riftonix.io/updateTimestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  kelm.riftonix.io/ttl.refreshed-at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --overwrite
 ```
 

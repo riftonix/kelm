@@ -5,7 +5,7 @@
 Helm selects the latest stable OCI chart. The controller image defaults to the chart's `appVersion`.
 
 ```sh
-helm install kelm oci://ghcr.io/riftonix/charts/kelm \
+helm upgrade --install kelm oci://ghcr.io/riftonix/charts/kelm \
   --namespace kelm --create-namespace --wait
 ```
 

@@ -14,7 +14,7 @@ Kelm manages namespaces labeled `kelm.riftonix.io/managed: "true"` and ignores a
 | Key | Required | Description |
 |---|---:|---|
 | `kelm.riftonix.io/ttl.removal` | no | TTL before environment removal. Uses Go duration syntax such as `30m`, `1h`, or `24h`. Defaults to `DEFAULT_REMOVAL_TTL` (`24h`) when omitted. Explicitly empty (`""`) or unparseable values are rejected. |
-| `kelm.riftonix.io/updateTimestamp` | no | RFC 3339 timestamp, e.g. `2026-05-13T10:00:00Z`. A later update extends the environment lifetime. When omitted, expiry is counted from the namespace creation timestamp. Explicitly empty (`""`) or malformed values are rejected. |
+| `kelm.riftonix.io/ttl.refreshed-at` | no | RFC 3339 timestamp, e.g. `2026-05-13T10:00:00Z`. A later timestamp refreshes the TTL countdown and extends the environment lifetime. When omitted, expiry is counted from the namespace creation timestamp. Explicitly empty (`""`) or malformed values are rejected. |
 | `kelm.riftonix.io/hooks.pre` | no | Nonempty YAML list of experimental Jobs to run before namespace deletion. |
 | `kelm.riftonix.io/hooks.post` | no | Nonempty YAML list of experimental Jobs to run after all target namespaces are gone. |
 
