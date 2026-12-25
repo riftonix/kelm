@@ -10,6 +10,7 @@
 - **Kubernetes watch:** Kelm reacts to namespace changes and periodically resyncs timers with the cluster.
 - **Removal hooks** *(experimental):* Run Kubernetes Jobs before and after cleanup.
 - **Observability:** Track environments and removals with Prometheus metrics and the bundled Grafana dashboard.
+- **Notifications:** Alert on expiring, stuck, or blocked environments via Prometheus or VictoriaMetrics rules and Alertmanager.
 
 ## Quick Start
 
@@ -54,11 +55,12 @@ Kelm [calculates expiry](docs/explanation/ttl-and-env-grouping.md) by adding the
 
 ## Documentation
 
+- [All documentation with learning path](docs/README.md)
 - [Deploy with Helm](docs/how-to/deploy-with-helm.md)
 - [Configure managed namespaces](docs/how-to/configure-managed-namespaces.md)
 - [Run removal hooks](docs/explanation/removal-hooks.md)
 - [Monitor Kelm with Prometheus and Grafana](docs/reference/metrics.md)
-- [All documentation](docs/README.md)
+- [Configure notifications with Alertmanager](docs/how-to/configure-notifications.md)
 
 ## License
 
